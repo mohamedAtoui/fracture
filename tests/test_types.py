@@ -6,16 +6,12 @@ import json
 import tempfile
 from pathlib import Path
 
-from fracture.types import (
+from fracture.oracles.oracle import Finding, FindingKind, Severity, StepResult, Violation
+from fracture.snapshot import (
     Block,
     CacheState,
-    Finding,
-    FindingKind,
     SchedulerState,
-    Severity,
     Snapshot,
-    StepResult,
-    Violation,
 )
 
 

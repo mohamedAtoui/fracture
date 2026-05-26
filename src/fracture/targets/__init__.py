@@ -15,12 +15,8 @@ Target registry allows looking up targets by name::
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
-
-from fracture.errors import NoTargetFoundError
-
-if TYPE_CHECKING:
-    from fracture.targets.base import BaseTarget
+from fracture.targets.base import BaseTarget
+from fracture.targets.errors import NoTargetFoundError
 
 _REGISTRY: dict[str, type[BaseTarget]] = {}
 

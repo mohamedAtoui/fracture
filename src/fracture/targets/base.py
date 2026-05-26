@@ -7,8 +7,9 @@ import time
 from abc import ABC, abstractmethod
 from pathlib import Path
 
-from fracture.interfaces import WarmupConfig
-from fracture.types import Snapshot, StepResult, Violation
+from fracture.oracles.oracle import StepResult, Violation
+from fracture.snapshot import Snapshot
+from fracture.targets.target import WarmupConfig
 
 
 class BaseTarget(ABC):

@@ -4,12 +4,15 @@ from __future__ import annotations
 
 import pytest
 
-from fracture.types import (
+from fracture.snapshot import (
     Block,
     CacheState,
+    DistributedState,
     RequestState,
     SchedulerState,
     Snapshot,
+    SpeculativeState,
+    TransferChunk,
 )
 
 
@@ -25,11 +28,15 @@ def make_snapshot(
     num_blocks: int = 16,
     num_requests: int = 3,
     blocks_per_request: int = 2,
+    *,
+    with_speculative: bool = False,
+    with_distributed: bool = False,
 ) -> Snapshot:
     """Build a structurally valid synthetic snapshot.
 
     Allocates blocks round-robin to requests, puts the rest in free set,
-    and creates prefix cache entries for allocated blocks.
+    and creates prefix cache entries for allocated blocks. Optionally
+    includes speculative decoding and distributed serving state.
     """
     blocks = make_blocks(num_blocks)
     block_table: dict[str, list[int]] = {}
@@ -77,7 +84,37 @@ def make_snapshot(
         requests=requests,
     )
 
-    return Snapshot(cache=cache, scheduler=scheduler)
+    speculative: SpeculativeState | None = None
+    if with_speculative:
+        speculative = SpeculativeState(
+            draft_tokens={rid: [100, 200, 300] for rid in running},
+            accepted_counts={rid: 2 for rid in running},
+            bonus_tokens={rid: 400 for rid in running},
+            draft_block_table={rid: list(block_table[rid]) for rid in running},
+        )
+
+    distributed: DistributedState | None = None
+    if with_distributed:
+        distributed = DistributedState(
+            num_ranks=2,
+            rank_cache_divergence={},
+            pending_transfers=[
+                TransferChunk(
+                    request_id=running[0] if running else "req_0",
+                    chunk_index=0,
+                    total_chunks=2,
+                    block_ids=block_table.get(running[0] if running else "req_0", [])[:1],
+                    is_committed=False,
+                )
+            ],
+        )
+
+    return Snapshot(
+        cache=cache,
+        scheduler=scheduler,
+        speculative=speculative,
+        distributed=distributed,
+    )
 
 
 @pytest.fixture
@@ -93,3 +130,15 @@ def empty_snapshot() -> Snapshot:
         cache=CacheState(blocks=[], block_table={}, free_block_ids=set()),
         scheduler=SchedulerState(waiting=[], running=[], requests={}),
     )
+
+
+@pytest.fixture
+def speculative_snapshot() -> Snapshot:
+    """A snapshot with speculative decoding state."""
+    return make_snapshot(with_speculative=True)
+
+
+@pytest.fixture
+def distributed_snapshot() -> Snapshot:
+    """A snapshot with distributed serving state."""
+    return make_snapshot(with_distributed=True)

@@ -4,7 +4,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from fracture.types import Finding, FindingKind, Severity, Snapshot, StepResult
+from fracture.oracles.oracle import Finding, FindingKind, Severity, StepResult
+from fracture.snapshot import Snapshot
 
 
 @dataclass
@@ -47,7 +48,6 @@ class OutputDivergenceOracle:
         )
 
         return Finding(
-            id="",
             kind=FindingKind.OUTPUT_DIVERGENCE,
             severity=Severity.HIGH,
             summary=summary,

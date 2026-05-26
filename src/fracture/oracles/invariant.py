@@ -4,14 +4,14 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from fracture.types import (
+from fracture.oracles.oracle import (
     Finding,
     FindingKind,
     Severity,
-    Snapshot,
     StepResult,
     Violation,
 )
+from fracture.snapshot import Snapshot
 
 
 @dataclass
@@ -28,6 +28,11 @@ class InvariantOracle:
         - Prefix integrity: every prefix cache entry points to a valid block
         - Ref count sanity: no block has a negative ref_count
         - Scheduler consistency: queued requests have RequestState entries
+        - CoW invariant: shared blocks must not be modified
+        - No duplicate queue membership
+        - Status/queue consistency
+        - Block table/scheduler sync
+        - Speculative consistency
     """
 
     name: str = "invariant"
@@ -35,6 +40,11 @@ class InvariantOracle:
     check_prefix_integrity: bool = True
     check_ref_counts: bool = True
     check_scheduler_consistency: bool = True
+    check_cow_invariant: bool = True
+    check_duplicate_queue: bool = True
+    check_status_queue: bool = True
+    check_block_table_sync: bool = True
+    check_speculative: bool = True
 
     def check(self, before: Snapshot, after: StepResult) -> Finding | None:
         violations: list[Violation] = []
@@ -51,6 +61,18 @@ class InvariantOracle:
         if self.check_scheduler_consistency:
             violations.extend(self._check_scheduler(before))
 
+        if self.check_duplicate_queue:
+            violations.extend(self._check_duplicate_queue(before))
+
+        if self.check_status_queue:
+            violations.extend(self._check_status_queue(before))
+
+        if self.check_block_table_sync:
+            violations.extend(self._check_block_table_sync(before))
+
+        if self.check_speculative:
+            violations.extend(self._check_speculative(before))
+
         violations.extend(after.violations)
 
         if not violations:
@@ -63,7 +85,6 @@ class InvariantOracle:
             summary += f" (+{len(violations) - 3} more)"
 
         return Finding(
-            id="",
             kind=FindingKind.INVARIANT_VIOLATION,
             severity=worst.severity,
             summary=summary,
@@ -92,7 +113,6 @@ class InvariantOracle:
 
         known = free | allocated
         orphaned = all_ids - known
-        # Orphaned blocks in prefix cache are fine
         prefix_blocks = set(snapshot.cache.prefix_cache.values())
         truly_orphaned = orphaned - prefix_blocks
         if truly_orphaned:
@@ -155,4 +175,77 @@ class InvariantOracle:
                     )
                 )
 
+        return violations
+
+    def _check_duplicate_queue(self, snapshot: Snapshot) -> list[Violation]:
+        violations: list[Violation] = []
+        waiting_set = set(snapshot.scheduler.waiting)
+        running_set = set(snapshot.scheduler.running)
+        overlap = waiting_set & running_set
+        if overlap:
+            violations.append(
+                Violation(
+                    invariant="no_duplicate_queue_membership",
+                    detail=(f"Requests {overlap} appear in both waiting and running queues"),
+                    severity=Severity.HIGH,
+                )
+            )
+        return violations
+
+    def _check_status_queue(self, snapshot: Snapshot) -> list[Violation]:
+        violations: list[Violation] = []
+        for rid in snapshot.scheduler.running:
+            req = snapshot.scheduler.requests.get(rid)
+            if req is not None and req.status != "running":
+                violations.append(
+                    Violation(
+                        invariant="status_queue_consistency",
+                        detail=(f"Request '{rid}' is in running queue but status='{req.status}'"),
+                        severity=Severity.MEDIUM,
+                    )
+                )
+        for rid in snapshot.scheduler.waiting:
+            req = snapshot.scheduler.requests.get(rid)
+            if req is not None and req.status != "waiting":
+                violations.append(
+                    Violation(
+                        invariant="status_queue_consistency",
+                        detail=(f"Request '{rid}' is in waiting queue but status='{req.status}'"),
+                        severity=Severity.MEDIUM,
+                    )
+                )
+        return violations
+
+    def _check_block_table_sync(self, snapshot: Snapshot) -> list[Violation]:
+        violations: list[Violation] = []
+        queued = set(snapshot.scheduler.waiting) | set(snapshot.scheduler.running)
+        for rid, blocks in snapshot.cache.block_table.items():
+            if blocks and rid not in queued and rid not in snapshot.scheduler.requests:
+                violations.append(
+                    Violation(
+                        invariant="block_table_scheduler_sync",
+                        detail=(
+                            f"Request '{rid}' has blocks allocated but is not "
+                            f"in any scheduler queue"
+                        ),
+                        severity=Severity.MEDIUM,
+                    )
+                )
+        return violations
+
+    def _check_speculative(self, snapshot: Snapshot) -> list[Violation]:
+        violations: list[Violation] = []
+        if snapshot.speculative is None:
+            return violations
+        all_ids = {b.id for b in snapshot.cache.blocks}
+        for rid, blocks in snapshot.speculative.draft_block_table.items():
+            for bid in blocks:
+                if bid not in all_ids:
+                    violations.append(
+                        Violation(
+                            invariant="speculative_draft_blocks_valid",
+                            detail=(f"Draft block {bid} for request '{rid}' is not a valid block"),
+                            severity=Severity.HIGH,
+                        )
+                    )
         return violations

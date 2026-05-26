@@ -8,12 +8,10 @@ import uuid
 from collections.abc import Iterator
 from dataclasses import dataclass
 from random import Random
-from typing import TYPE_CHECKING
 
-from fracture.types import Finding, FindingKind, StepResult
-
-if TYPE_CHECKING:
-    from fracture.interfaces import Mutator, Oracle, Target
+from fracture.mutators.mutator import Mutator
+from fracture.oracles.oracle import Finding, FindingKind, Oracle, StepResult
+from fracture.targets.target import Target
 
 
 @dataclass

@@ -1,7 +1,6 @@
-"""Fracture error types with actionable messages.
+"""Target-domain error types with actionable messages.
 
-Every exception raised by Fracture tells the developer exactly what went
-wrong and how to fix it.
+Every exception tells the developer exactly what went wrong and how to fix it.
 """
 
 from __future__ import annotations

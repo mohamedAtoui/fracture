@@ -26,25 +26,28 @@ Full control::
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
-
-from fracture.interfaces import ComposeMutator, CompositeOracle, Mutator, Oracle, WarmupConfig
 from fracture.loop import CampaignStats, FuzzConfig, FuzzLoop
-from fracture.types import (
-    Block,
-    CacheState,
+from fracture.mutators.mutator import ComposeMutator, Mutator
+from fracture.oracles.oracle import (
+    CompositeOracle,
     Finding,
     FindingKind,
-    RequestState,
-    SchedulerState,
+    Oracle,
     Severity,
-    Snapshot,
     StepResult,
     Violation,
 )
-
-if TYPE_CHECKING:
-    from fracture.interfaces import Target
+from fracture.snapshot import (
+    Block,
+    CacheState,
+    DistributedState,
+    RequestState,
+    SchedulerState,
+    Snapshot,
+    SpeculativeState,
+    TransferChunk,
+)
+from fracture.targets.target import Target, WarmupConfig
 
 __version__ = "0.1.0"
 
@@ -54,6 +57,7 @@ __all__ = [
     "CampaignStats",
     "ComposeMutator",
     "CompositeOracle",
+    "DistributedState",
     "Finding",
     "FindingKind",
     "FuzzConfig",
@@ -64,7 +68,10 @@ __all__ = [
     "SchedulerState",
     "Severity",
     "Snapshot",
+    "SpeculativeState",
     "StepResult",
+    "Target",
+    "TransferChunk",
     "Violation",
     "WarmupConfig",
     "__version__",

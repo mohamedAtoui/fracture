@@ -10,15 +10,21 @@ Example::
     oracle = CompositeOracle([CrashOracle(), InvariantOracle()])
 """
 
-from fracture.interfaces import CompositeOracle
+from fracture.oracles.accounting import AccountingOracle
 from fracture.oracles.crash import CrashOracle
+from fracture.oracles.distributed import DistributedConsistencyOracle
 from fracture.oracles.invariant import InvariantOracle
+from fracture.oracles.memory_leak import MemoryLeakOracle
+from fracture.oracles.oracle import CompositeOracle
 from fracture.oracles.output import OutputDivergenceOracle
 
 __all__ = [
+    "AccountingOracle",
     "CompositeOracle",
     "CrashOracle",
+    "DistributedConsistencyOracle",
     "InvariantOracle",
+    "MemoryLeakOracle",
     "OutputDivergenceOracle",
     "default_oracle",
 ]

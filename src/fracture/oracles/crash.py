@@ -4,7 +4,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from fracture.types import Finding, FindingKind, Severity, Snapshot, StepResult
+from fracture.oracles.oracle import Finding, FindingKind, Severity, StepResult
+from fracture.snapshot import Snapshot
 
 
 @dataclass
@@ -30,7 +31,6 @@ class CrashOracle:
             summary = f"Engine crashed with {exc_type}"
 
         return Finding(
-            id="",
             kind=FindingKind.CRASH,
             severity=Severity.CRITICAL,
             summary=summary,
