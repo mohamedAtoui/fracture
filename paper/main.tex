@@ -1,0 +1,308 @@
+% Fracture: Deep Bug Discovery in LLM Serving Engines via Internal State Fuzzing
+% OSDI 2027 submission scaffold
+
+\documentclass[letterpaper,twocolumn,10pt]{article}
+\usepackage{usenix-2020-09}
+
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{hyperref}
+\usepackage{xcolor}
+\usepackage{listings}
+\usepackage{algorithm}
+\usepackage{algpseudocode}
+\usepackage{subcaption}
+\usepackage{balance}
+
+\lstset{
+  language=Python,
+  basicstyle=\ttfamily\small,
+  keywordstyle=\color{blue},
+  commentstyle=\color{gray},
+  stringstyle=\color{red!60!black},
+  breaklines=true,
+  frame=single,
+  numbers=left,
+  numberstyle=\tiny\color{gray},
+}
+
+% TODO markers for drafting
+\newcommand{\todo}[1]{\textcolor{red}{\textbf{[TODO: #1]}}}
+\newcommand{\numbugs}{\todo{N}}
+\newcommand{\numengines}{\todo{M}}
+
+\begin{document}
+
+\title{Fracture: Deep Bug Discovery in LLM Serving Engines\\via Internal State Fuzzing}
+
+\author{
+  \todo{Author Names} \\
+  \todo{Affiliation} \\
+  \texttt{\todo{email}}
+}
+
+\maketitle
+
+% --------------------------------------------------------------------------
+\begin{abstract}
+LLM inference engines such as vLLM and SGLang implement complex stateful
+subsystems---paged KV caches, prefix sharing trees, dynamic batch schedulers,
+and block allocators---that are difficult to test through conventional means.
+API-level fuzzing can explore the space of valid request sequences, but many
+critical bugs emerge only from \emph{internal} state configurations that are
+unreachable through external inputs or would require an intractable number of
+API calls.
+
+We present \textsc{Fracture}, a snapshot-based fuzzer that operates inside
+the inference engine. Fracture captures the engine's internal state (block
+tables, prefix caches, scheduler queues), applies targeted mutations that
+model real bug classes, restores the mutated state, and checks whether the
+engine crashes, violates structural invariants, or produces corrupted output.
+
+Applied to vLLM and SGLang, Fracture discovered \numbugs{} previously unknown
+bugs, including \todo{describe top findings}. Fracture reaches deep states
+that API-level fuzzers like GRIEF cannot, while maintaining reproducible,
+single-step bug triggers that are easy to diagnose and fix.
+\end{abstract}
+
+% --------------------------------------------------------------------------
+\section{Introduction}
+\label{sec:intro}
+
+\todo{Motivate the problem: LLM serving is critical infrastructure, engines
+are complex stateful systems, bugs cause silent corruption or crashes in
+production. Existing testing approaches (unit tests, integration tests,
+API-level fuzzing) miss deep state bugs.}
+
+\todo{Introduce internal-state fuzzing as the key insight: instead of
+constructing states through API calls, directly snapshot and mutate the
+engine's internal data structures.}
+
+\todo{Contributions list:
+\begin{enumerate}
+  \item The concept of internal-state snapshot fuzzing for inference engines
+  \item An engine-agnostic design with three protocols (Target, Mutator, Oracle)
+  \item Concrete implementations for vLLM and SGLang
+  \item Discovery of N new bugs, including...
+  \item Fracture as an open-source library
+\end{enumerate}}
+
+% --------------------------------------------------------------------------
+\section{Background and Motivation}
+\label{sec:background}
+
+\subsection{LLM Serving Architecture}
+\todo{Describe the internals of modern LLM inference engines: paged attention,
+KV cache management, prefix caching, continuous batching, scheduler design.
+Focus on vLLM v1 and SGLang as representative systems.}
+
+\subsection{Real-World Bugs in Inference Engines}
+\todo{Present the bug taxonomy from GitHub issues/PRs. Table~\ref{tab:bugs}
+shows known bugs organized by component and root cause.}
+
+\begin{table}[t]
+\centering
+\caption{Real-world bugs in LLM inference engines.}
+\label{tab:bugs}
+\begin{tabular}{@{}llll@{}}
+\toprule
+\textbf{Bug Class} & \textbf{Engine} & \textbf{Ref} & \textbf{Root Cause} \\
+\midrule
+Prefix reuse    & vLLM   & \#38715 & Intra-step stale blocks \\
+Tensor sharing  & vLLM   & \#41657 & Block size mismatch \\
+TOCTOU offload  & vLLM   & \#42289 & Cache eviction race \\
+Block boundary  & SGLang & \#22819 & prefix\_len == block\_size \\
+Empty batch     & SGLang & \#24252 & Zero-length CUDA kernel \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Limitations of API-Level Fuzzing}
+\todo{Discuss GRIEF~\cite{grief} and its API-level approach. Explain the
+reachability gap: many internal states are unreachable from the API, or
+require exponentially many requests to reach. Internal-state fuzzing
+bypasses this limitation.}
+
+% --------------------------------------------------------------------------
+\section{Design}
+\label{sec:design}
+
+\subsection{Overview}
+\todo{Present the Fracture architecture: engine-agnostic core with three
+protocols, target adapters for specific engines. Figure~\ref{fig:arch}
+shows the overall design.}
+
+\begin{figure}[t]
+\centering
+\todo{Architecture diagram: Core (types, interfaces, loop, mutators, oracles)
+$\rightarrow$ Target Adapters (vLLM, SGLang)}
+\caption{Fracture architecture. The core library is engine-agnostic; all
+engine-specific logic lives in target adapters.}
+\label{fig:arch}
+\end{figure}
+
+\subsection{Engine-Agnostic State Model}
+\todo{Describe the Snapshot type: CacheState (blocks, block\_table,
+free\_block\_ids, prefix\_cache), SchedulerState (waiting, running, requests),
+engine\_specific escape hatch. Explain how this captures the essential state
+across different engines.}
+
+\subsection{The Three Protocols}
+\todo{Target, Mutator, Oracle -- describe each protocol and its contract.
+Show how this separation enables composability and extensibility.}
+
+\subsection{Mutation Strategies}
+\todo{Describe each built-in mutator and the real bug class it models:
+\begin{itemize}
+  \item BlockSwapMutator -- block remapping bugs
+  \item BlockCorruptMutator -- cross-request contamination
+  \item PrefixCorruptMutator -- false cache hits
+  \item PrefixEvictMutator -- TOCTOU races
+  \item SchedulerReorderMutator -- ordering invariant violations
+  \item RequestInjectMutator -- scheduler/cache inconsistency
+\end{itemize}}
+
+\subsection{Oracle Design}
+\todo{Describe the three oracles:
+CrashOracle (unhandled exceptions),
+InvariantOracle (structural properties),
+OutputDivergenceOracle (silent corruption).}
+
+\subsection{The Fuzzing Loop}
+\todo{Algorithm~\ref{alg:loop} shows the core loop. Discuss deduplication,
+baseline restoration, and campaign statistics.}
+
+\begin{algorithm}[t]
+\caption{Fracture fuzzing loop}
+\label{alg:loop}
+\begin{algorithmic}[1]
+\Require target $T$, mutator $M$, oracle $O$, iterations $n$
+\State $baseline \gets T.\text{snapshot}()$
+\For{$i = 1$ to $n$}
+  \State $mutated \gets M.\text{mutate}(\text{deepcopy}(baseline))$
+  \State $T.\text{restore}(mutated)$
+  \State $result \gets T.\text{step}()$
+  \State $violations \gets T.\text{check\_invariants}()$
+  \State $finding \gets O.\text{check}(mutated, result)$
+  \If{$finding \neq \text{None}$ \textbf{and} not duplicate}
+    \State \textbf{yield} $finding$
+  \EndIf
+  \State $T.\text{restore}(baseline)$
+\EndFor
+\end{algorithmic}
+\end{algorithm}
+
+% --------------------------------------------------------------------------
+\section{Implementation}
+\label{sec:impl}
+
+\subsection{vLLM Target}
+\todo{Describe VLLMTarget: which internal objects are read (KVCacheManager,
+KVCacheCoordinator, BlockPool, Scheduler), how they map to the abstract
+Snapshot model, and how restore works (writing back to internal dicts).}
+
+\subsection{SGLang Target}
+\todo{Describe SGLangTarget: RadixCache tree traversal, page-level block
+extraction, scheduler queue mapping. Discuss the radix tree serialization
+in engine\_specific.}
+
+% --------------------------------------------------------------------------
+\section{Evaluation}
+\label{sec:eval}
+
+\todo{Evaluation plan:
+\begin{enumerate}
+  \item Bug finding: How many new bugs did Fracture find in vLLM and SGLang?
+  \item Comparison with GRIEF: Which bugs does each approach find?
+  \item Coverage: What state space does Fracture reach vs API-level fuzzing?
+  \item Performance: Iterations per second, time to first bug
+  \item Ablation: Which mutators/oracles contribute most?
+\end{enumerate}}
+
+\subsection{Experimental Setup}
+\todo{Hardware, software versions, models used, campaign configurations.}
+
+\subsection{Bug Discovery}
+\todo{Table of bugs found, severity, which mutator triggered them,
+time to discovery. Include confirmed and reported upstream bugs.}
+
+\subsection{Comparison with API-Level Fuzzing}
+\todo{Run GRIEF on the same engines, compare bug sets. Venn diagram
+of bugs found by each approach.}
+
+\subsection{State Space Coverage}
+\todo{Measure unique states explored. Show that internal-state fuzzing
+reaches states that are orders of magnitude deeper than API-level.}
+
+\subsection{Performance}
+\todo{Iterations/second for each target. Snapshot/restore overhead.
+Time-to-first-bug curves.}
+
+% --------------------------------------------------------------------------
+\section{Discussion}
+\label{sec:discussion}
+
+\todo{Discuss:
+\begin{itemize}
+  \item Validity of mutated states (are we testing realistic bugs?)
+  \item False positives from impossible states
+  \item Applicability to other stateful systems
+  \item Limitations of the current state model
+\end{itemize}}
+
+% --------------------------------------------------------------------------
+\section{Related Work}
+\label{sec:related}
+
+\todo{Related work categories:
+\begin{itemize}
+  \item LLM serving system testing (GRIEF, etc.)
+  \item Snapshot fuzzing (prior art in OS kernels, databases)
+  \item GPU/accelerator fuzzing (Moneta, etc.)
+  \item Stateful system testing (model checking, etc.)
+\end{itemize}}
+
+% --------------------------------------------------------------------------
+\section{Conclusion}
+\label{sec:conclusion}
+
+\todo{Summarize contributions, key results, and future work (more engines,
+kernel-input fuzzing, continuous integration plugin).}
+
+% --------------------------------------------------------------------------
+\bibliographystyle{plain}
+
+\begin{thebibliography}{10}
+
+\bibitem{grief}
+Zhao et al.
+\newblock Continuous Discovery of Vulnerabilities in LLM Serving Systems with Fuzzing.
+\newblock \emph{arXiv:2605.11202}, 2026.
+
+\bibitem{vllm}
+Kwon et al.
+\newblock Efficient Memory Management for Large Language Model Serving with PagedAttention.
+\newblock In \emph{SOSP}, 2023.
+
+\bibitem{sglang}
+Zheng et al.
+\newblock SGLang: Efficient Execution of Structured Language Model Programs.
+\newblock \emph{arXiv:2312.07104}, 2023.
+
+\bibitem{flashinfer}
+Ye et al.
+\newblock FlashInfer: Efficient and Customizable Attention Engine for LLM Inference Serving.
+\newblock In \emph{MLSys} (Best Paper), 2025.
+
+\bibitem{moneta}
+\todo{Moneta NDSS 2025 citation}
+
+\bibitem{krr}
+\todo{KRR OSDI 2025 citation}
+
+\end{thebibliography}
+
+\end{document}

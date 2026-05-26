@@ -1,0 +1,158 @@
+"""Invariant oracle: checks structural properties that must always hold."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+from fracture.types import (
+    Finding,
+    FindingKind,
+    Severity,
+    Snapshot,
+    StepResult,
+    Violation,
+)
+
+
+@dataclass
+class InvariantOracle:
+    """Check structural invariants on the snapshot after stepping.
+
+    These invariants should hold for any correct inference engine regardless
+    of what state it was restored to. Violations indicate that the engine
+    accepted corrupted state without detecting or correcting it.
+
+    Invariants checked:
+        - Block accounting: free + allocated == total
+        - No overlap: a block cannot be both free and allocated
+        - Prefix integrity: every prefix cache entry points to a valid block
+        - Ref count sanity: no block has a negative ref_count
+        - Scheduler consistency: queued requests have RequestState entries
+    """
+
+    name: str = "invariant"
+    check_block_accounting: bool = True
+    check_prefix_integrity: bool = True
+    check_ref_counts: bool = True
+    check_scheduler_consistency: bool = True
+
+    def check(self, before: Snapshot, after: StepResult) -> Finding | None:
+        violations: list[Violation] = []
+
+        if self.check_block_accounting:
+            violations.extend(self._check_blocks(before))
+
+        if self.check_prefix_integrity:
+            violations.extend(self._check_prefix(before))
+
+        if self.check_ref_counts:
+            violations.extend(self._check_refs(before))
+
+        if self.check_scheduler_consistency:
+            violations.extend(self._check_scheduler(before))
+
+        violations.extend(after.violations)
+
+        if not violations:
+            return None
+
+        worst = max(violations, key=lambda v: v.severity.value)
+        summaries = [v.detail for v in violations[:3]]
+        summary = "; ".join(summaries)
+        if len(violations) > 3:
+            summary += f" (+{len(violations) - 3} more)"
+
+        return Finding(
+            id="",
+            kind=FindingKind.INVARIANT_VIOLATION,
+            severity=worst.severity,
+            summary=summary,
+            mutator_name="",
+            oracle_name=self.name,
+            snapshot_before=before,
+            step_result=after,
+            mutation_details={"violation_count": len(violations)},
+        )
+
+    def _check_blocks(self, snapshot: Snapshot) -> list[Violation]:
+        violations: list[Violation] = []
+        all_ids = {b.id for b in snapshot.cache.blocks}
+        allocated = snapshot.cache.allocated_block_ids
+        free = snapshot.cache.free_block_ids
+
+        overlap = free & allocated
+        if overlap:
+            violations.append(
+                Violation(
+                    invariant="no_free_allocated_overlap",
+                    detail=f"Blocks {overlap} appear in both free and allocated sets",
+                    severity=Severity.HIGH,
+                )
+            )
+
+        known = free | allocated
+        orphaned = all_ids - known
+        # Orphaned blocks in prefix cache are fine
+        prefix_blocks = set(snapshot.cache.prefix_cache.values())
+        truly_orphaned = orphaned - prefix_blocks
+        if truly_orphaned:
+            violations.append(
+                Violation(
+                    invariant="no_orphaned_blocks",
+                    detail=(
+                        f"Blocks {truly_orphaned} are neither free, allocated, nor in prefix cache"
+                    ),
+                    severity=Severity.MEDIUM,
+                )
+            )
+
+        return violations
+
+    def _check_prefix(self, snapshot: Snapshot) -> list[Violation]:
+        violations: list[Violation] = []
+        all_ids = {b.id for b in snapshot.cache.blocks}
+
+        for content_hash, block_id in snapshot.cache.prefix_cache.items():
+            if block_id not in all_ids:
+                violations.append(
+                    Violation(
+                        invariant="prefix_points_to_valid_block",
+                        detail=(
+                            f"Prefix cache entry hash={content_hash} points to "
+                            f"block {block_id} which does not exist"
+                        ),
+                        severity=Severity.HIGH,
+                    )
+                )
+
+        return violations
+
+    def _check_refs(self, snapshot: Snapshot) -> list[Violation]:
+        violations: list[Violation] = []
+        for block in snapshot.cache.blocks:
+            if block.ref_count < 0:
+                violations.append(
+                    Violation(
+                        invariant="non_negative_ref_count",
+                        detail=f"Block {block.id} has negative ref_count={block.ref_count}",
+                        severity=Severity.HIGH,
+                    )
+                )
+
+        return violations
+
+    def _check_scheduler(self, snapshot: Snapshot) -> list[Violation]:
+        violations: list[Violation] = []
+        all_req_ids = set(snapshot.scheduler.waiting) | set(snapshot.scheduler.running)
+
+        for req_id in all_req_ids:
+            if req_id not in snapshot.scheduler.requests:
+                violations.append(
+                    Violation(
+                        invariant="queued_requests_have_state",
+                        detail=f"Request '{req_id}' is queued but has no RequestState",
+                        severity=Severity.MEDIUM,
+                    )
+                )
+
+        return violations

@@ -1,0 +1,55 @@
+[project]
+name = "fracture"
+version = "0.1.0"
+description = "Internal state snapshot fuzzing for LLM inference engines"
+readme = "README.md"
+authors = [
+    { name = "Botir Khaltaev", email = "ZLAC172@live.rhul.ac.uk" },
+]
+requires-python = ">=3.11"
+license = "Apache-2.0"
+keywords = ["llm", "inference", "fuzzing", "testing", "vllm", "sglang"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Developers",
+    "Intended Audience :: Science/Research",
+    "Topic :: Software Development :: Testing",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+    "Typing :: Typed",
+]
+dependencies = []
+
+[project.optional-dependencies]
+vllm = ["vllm>=0.18.0"]
+sglang = ["sglang>=0.5.0"]
+
+[project.urls]
+Repository = "https://github.com/botirk38/fracture"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[dependency-groups]
+dev = ["pytest>=8.0", "ruff>=0.11", "ty>=0.0.1a0"]
+
+[tool.ruff]
+line-length = 99
+src = ["src"]
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "N", "B", "A", "SIM", "RUF"]
+
+[tool.ruff.format]
+quote-style = "double"
+indent-style = "space"
+
+[tool.ty.environment]
+python-version = "3.11"
+
+[tool.ty.src]
+include = ["src/**/*.py"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
