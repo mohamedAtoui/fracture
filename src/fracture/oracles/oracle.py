@@ -68,8 +68,8 @@ class Finding:
     kind: FindingKind
     severity: Severity
     summary: str
-    mutator_name: str
     oracle_name: str
+    mutator_name: str = ""
     id: str = ""
     snapshot_before: Snapshot | None = None
     step_result: StepResult | None = None

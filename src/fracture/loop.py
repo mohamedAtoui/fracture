@@ -115,6 +115,7 @@ class FuzzLoop:
             finding = self._oracle.check(mutated, result)
             if finding is not None:
                 finding.id = _make_finding_id()
+                finding.mutator_name = self._mutator.name
                 key = _deduplicate_key(finding)
                 if key not in self._seen:
                     self._seen.add(key)

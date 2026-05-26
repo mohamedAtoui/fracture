@@ -88,7 +88,6 @@ class InvariantOracle:
             kind=FindingKind.INVARIANT_VIOLATION,
             severity=worst.severity,
             summary=summary,
-            mutator_name="",
             oracle_name=self.name,
             snapshot_before=before,
             step_result=after,

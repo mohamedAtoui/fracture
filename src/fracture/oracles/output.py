@@ -51,7 +51,6 @@ class OutputDivergenceOracle:
             kind=FindingKind.OUTPUT_DIVERGENCE,
             severity=Severity.HIGH,
             summary=summary,
-            mutator_name="",
             oracle_name=self.name,
             snapshot_before=before,
             step_result=after,

@@ -55,7 +55,6 @@ class MemoryLeakOracle:
             kind=FindingKind.MEMORY_LEAK,
             severity=violations[0].severity,
             summary=violations[0].detail,
-            mutator_name="",
             oracle_name=self.name,
             snapshot_before=before,
             step_result=after,
