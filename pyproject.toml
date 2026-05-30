@@ -47,6 +47,7 @@ indent-style = "space"
 
 [tool.ty.environment]
 python-version = "3.11"
+extra-paths = ["./typings"]
 
 [tool.ty.src]
 include = ["src/**/*.py"]

@@ -15,7 +15,7 @@ from dataclasses import dataclass, field
 MetadataValue = str | int | float | bool | None
 Metadata = dict[str, MetadataValue]
 
-EngineSpecificValue = str | int | float | bool | list[int] | None
+EngineSpecificValue = str | int | float | bool | list[int] | list[list[int]] | None
 EngineSpecificState = dict[str, EngineSpecificValue]
 
 

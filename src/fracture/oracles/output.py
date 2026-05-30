@@ -3,9 +3,16 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import TypeGuard
 
 from fracture.oracles.oracle import Finding, FindingKind, Severity, StepResult
-from fracture.snapshot import Snapshot
+from fracture.snapshot import EngineSpecificValue, Snapshot
+
+
+def _is_token_batch(value: EngineSpecificValue | None) -> TypeGuard[list[list[int]]]:
+    if not isinstance(value, list) or not value:
+        return False
+    return all(isinstance(row, list) for row in value)
 
 
 @dataclass
@@ -26,10 +33,7 @@ class OutputDivergenceOracle:
 
     def check(self, before: Snapshot, after: StepResult) -> Finding | None:
         baseline = before.engine_specific.get(self.baseline_key)
-        if baseline is None or after.output_tokens is None:
-            return None
-
-        if not isinstance(baseline, list):
+        if not _is_token_batch(baseline) or after.output_tokens is None:
             return None
 
         divergences: list[tuple[int, list[int], list[int]]] = []
