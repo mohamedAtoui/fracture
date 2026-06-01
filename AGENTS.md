@@ -13,6 +13,7 @@
 ## Typing
 
 - **`Any` is banned.** Never use `typing.Any`. Define proper type aliases (`Metadata`, `EngineSpecificState`, `EngineKwargValue`, etc.) or use union types.
+- **`hasattr`/`getattr`/`setattr` are banned.** Access attributes directly using their declared types. If the type doesn't declare an attribute, fix the type stub or protocol — don't use runtime introspection.
 - **Use `dict[K, V]`** lowercase, not `Dict[K, V]` from `typing`.
 - **Use library types directly.** When integrating an external library, import and use its real types. Never type a library object as `Any` or `object`.
   - vLLM: `from vllm import LLM`, `from vllm.v1.core.sched.scheduler import Scheduler`, `from vllm.v1.core.kv_cache_manager import KVCacheManager`

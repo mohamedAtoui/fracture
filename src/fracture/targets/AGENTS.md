@@ -25,5 +25,6 @@ When integrating an engine, import and use its concrete types:
 ## Rules
 
 - No `Any` -- use library types for engine objects, `Metadata`/`EngineSpecificState` from `fracture.snapshot` for dict fields.
+- No `hasattr`/`getattr`/`setattr` -- access attributes directly using declared types. If the type stub is missing an attribute, fix the stub in `typings/`.
 - No lazy imports -- `import vllm` at the top, not inside a function.
 - No imports from `fracture.types`, `fracture.interfaces`, or `fracture.errors` -- those files do not exist. Use `fracture.targets.errors` for error types.

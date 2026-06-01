@@ -11,8 +11,8 @@ Requires vllm >= 0.18.0. Install with::
 from __future__ import annotations
 
 from vllm import LLM
-from vllm.v1.core.kv_cache_manager import KVCacheManager
-from vllm.v1.core.sched.scheduler import Scheduler
+from vllm.v1.core.kv_cache_manager import BlockPool, KVCacheCoordinator, KVCacheManager
+from vllm.v1.core.sched.scheduler import Scheduler, VLLMRequest
 
 from fracture.oracles.oracle import StepResult, Violation
 from fracture.snapshot import (
@@ -133,45 +133,35 @@ class VLLMTarget(BaseTarget):
     def _snapshot_blocks(self) -> list[Block]:
         """Extract block metadata from the KV cache manager."""
         assert self._cache_manager is not None
+        pool: BlockPool = self._cache_manager.block_pool
         blocks: list[Block] = []
-        if hasattr(self._cache_manager, "block_pool"):
-            pool = self._cache_manager.block_pool
-            for i in range(pool.num_blocks):
-                ref_count = pool.ref_counts[i] if hasattr(pool, "ref_counts") else 0
-                if hasattr(pool, "content_hashes"):
-                    content_hash = pool.content_hashes.get(i)
-                else:
-                    content_hash = None
-                blocks.append(Block(id=i, ref_count=ref_count, content_hash=content_hash))
+        for i in range(pool.num_blocks):
+            ref_count = pool.ref_counts[i]
+            content_hash = pool.content_hashes.get(i)
+            blocks.append(Block(id=i, ref_count=ref_count, content_hash=content_hash))
         return blocks
 
     def _snapshot_block_table(self) -> dict[str, list[int]]:
         """Extract request-to-block mappings."""
         assert self._cache_manager is not None
         table: dict[str, list[int]] = {}
-        if hasattr(self._cache_manager, "req_to_blocks"):
-            for req_id, block_ids in self._cache_manager.req_to_blocks.items():
-                table[str(req_id)] = list(block_ids)
+        for req_id, block_ids in self._cache_manager.req_to_blocks.items():
+            table[str(req_id)] = list(block_ids)
         return table
 
     def _snapshot_free_blocks(self) -> set[int]:
         """Extract the set of free block IDs from the block pool."""
         assert self._cache_manager is not None
-        if hasattr(self._cache_manager, "block_pool"):
-            pool = self._cache_manager.block_pool
-            if hasattr(pool, "free_block_queue"):
-                return set(pool.free_block_queue)
-        return set()
+        pool: BlockPool = self._cache_manager.block_pool
+        return set(pool.free_block_queue)
 
     def _snapshot_prefix_cache(self) -> dict[int, int]:
         """Extract the prefix cache hash-to-block mapping."""
         assert self._cache_manager is not None
+        coordinator: KVCacheCoordinator = self._cache_manager.coordinator
         cache: dict[int, int] = {}
-        if hasattr(self._cache_manager, "coordinator"):
-            coordinator = self._cache_manager.coordinator
-            if hasattr(coordinator, "cached_block_hash_to_block"):
-                for h, block_id in coordinator.cached_block_hash_to_block.items():
-                    cache[int(h)] = int(block_id) if not isinstance(block_id, int) else block_id
+        for h, block_id in coordinator.cached_block_hash_to_block.items():
+            cache[int(h)] = int(block_id) if not isinstance(block_id, int) else block_id
         return cache
 
     def _snapshot_scheduler(self) -> SchedulerState:
@@ -181,27 +171,26 @@ class VLLMTarget(BaseTarget):
         running: list[str] = []
         requests: dict[str, RequestState] = {}
 
-        if hasattr(self._scheduler, "waiting"):
-            for req in self._scheduler.waiting:
-                rid = str(getattr(req, "request_id", id(req)))
-                waiting.append(rid)
-                requests[rid] = RequestState(
-                    request_id=rid,
-                    prompt_len=getattr(req, "prompt_len", 0),
-                    generated_len=getattr(req, "num_generated_tokens", 0),
-                    status="waiting",
-                )
+        req: VLLMRequest
+        for req in self._scheduler.waiting:
+            rid = str(req.request_id)
+            waiting.append(rid)
+            requests[rid] = RequestState(
+                request_id=rid,
+                prompt_len=req.prompt_len,
+                generated_len=req.num_generated_tokens,
+                status="waiting",
+            )
 
-        if hasattr(self._scheduler, "running"):
-            for req in self._scheduler.running:
-                rid = str(getattr(req, "request_id", id(req)))
-                running.append(rid)
-                requests[rid] = RequestState(
-                    request_id=rid,
-                    prompt_len=getattr(req, "prompt_len", 0),
-                    generated_len=getattr(req, "num_generated_tokens", 0),
-                    status="running",
-                )
+        for req in self._scheduler.running:
+            rid = str(req.request_id)
+            running.append(rid)
+            requests[rid] = RequestState(
+                request_id=rid,
+                prompt_len=req.prompt_len,
+                generated_len=req.num_generated_tokens,
+                status="running",
+            )
 
         return SchedulerState(waiting=waiting, running=running, requests=requests)
 
@@ -213,26 +202,21 @@ class VLLMTarget(BaseTarget):
 
     def _restore_block_table(self, block_table: dict[str, list[int]]) -> None:
         assert self._cache_manager is not None
-        if hasattr(self._cache_manager, "req_to_blocks"):
-            self._cache_manager.req_to_blocks.clear()
-            for req_id, block_ids in block_table.items():
-                self._cache_manager.req_to_blocks[req_id] = list(block_ids)
+        self._cache_manager.req_to_blocks.clear()
+        for req_id, block_ids in block_table.items():
+            self._cache_manager.req_to_blocks[req_id] = list(block_ids)
 
     def _restore_free_blocks(self, free_ids: set[int]) -> None:
         assert self._cache_manager is not None
-        if hasattr(self._cache_manager, "block_pool"):
-            pool = self._cache_manager.block_pool
-            if hasattr(pool, "free_block_queue"):
-                pool.free_block_queue.clear()
-                pool.free_block_queue.extend(sorted(free_ids))
+        pool: BlockPool = self._cache_manager.block_pool
+        pool.free_block_queue.clear()
+        pool.free_block_queue.extend(sorted(free_ids))
 
     def _restore_prefix_cache(self, prefix_cache: dict[int, int]) -> None:
         assert self._cache_manager is not None
-        if hasattr(self._cache_manager, "coordinator"):
-            coordinator = self._cache_manager.coordinator
-            if hasattr(coordinator, "cached_block_hash_to_block"):
-                coordinator.cached_block_hash_to_block.clear()
-                coordinator.cached_block_hash_to_block.update(prefix_cache)
+        coordinator: KVCacheCoordinator = self._cache_manager.coordinator
+        coordinator.cached_block_hash_to_block.clear()
+        coordinator.cached_block_hash_to_block.update(prefix_cache)
 
 
 register("vllm", VLLMTarget)
