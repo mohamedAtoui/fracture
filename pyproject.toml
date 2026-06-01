@@ -28,6 +28,9 @@ build-backend = "hatchling.build"
 
 [dependency-groups]
 dev = ["pytest>=8.0", "ruff>=0.11", "ty>=0.0.1a0"]
+experiments = [
+    "modal>=0.76",
+]
 
 [tool.ruff]
 line-length = 99
