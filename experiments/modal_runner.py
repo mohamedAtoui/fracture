@@ -190,11 +190,7 @@ def main() -> None:
     print("=" * 72)
 
     # Fan out all experiments via .spawn()
-    handles: list[tuple[ExperimentConfig, modal.FunctionCall]] = []
-    for config in matrix:
-        fn = GPU_FUNCTIONS[config.gpu]
-        handle = fn.spawn(config)
-        handles.append((config, handle))
+    handles = [(config, GPU_FUNCTIONS[config.gpu].spawn(config)) for config in matrix]
 
     # Collect typed results
     results: list[ExperimentResult] = []

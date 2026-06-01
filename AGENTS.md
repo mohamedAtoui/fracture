@@ -20,6 +20,10 @@
   - vLLM: `from vllm import LLM`, `from vllm.v1.core.sched.scheduler import Scheduler`, `from vllm.v1.core.kv_cache_manager import KVCacheManager`, `from vllm.v1.core.block_pool import BlockPool, BlockHashToBlockMap`, `from vllm.v1.core.kv_cache_utils import KVCacheBlock, BlockHashWithGroupId`, `from vllm.v1.core.kv_cache_coordinator import KVCacheCoordinator`, `from vllm.v1.core.single_type_kv_cache_manager import SingleTypeKVCacheManager`, `from vllm.v1.engine.core import EngineCore`, `from vllm.v1.engine.core_client import InprocClient`, `from vllm.v1.request import Request`
   - SGLang: `from sglang.srt.managers.scheduler import Scheduler`, `from sglang.srt.mem_cache.radix_cache import RadixCache`, `from sglang.srt.managers.schedule_batch import ScheduleBatch, Req`
 
+## Style
+
+- **Prefer list comprehensions** over `for` loops with `.append()` when building a list. Use generator expressions for `sum()`, `any()`, `all()`.
+
 ## Imports
 
 - **No lazy imports.** Never use `try: import` / `except ImportError` patterns. If a package is a dependency, import it at the top of the file.
