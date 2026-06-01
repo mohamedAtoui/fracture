@@ -2,13 +2,16 @@
 
 Fans out a matrix of (model, GPU) combinations as parallel Modal functions,
 collects findings and campaign stats, and writes a summary to a persistent
-volume.
+volume.  Models are paired to GPUs based on VRAM requirements rather than
+testing every combination.
 
 Usage::
 
     modal run experiments/modal_runner.py
 
-Edit ``MODELS`` and ``GPUS`` below to change the experiment matrix.
+The experiment matrix is defined by ``GPU_MODEL_MATRIX`` -- a mapping from
+GPU spec strings to the list of models that fit comfortably in that GPU's
+VRAM.
 """
 
 from __future__ import annotations
@@ -43,7 +46,7 @@ VOLUME_MOUNT = "/results"
 
 @dataclass
 class ExperimentConfig:
-    """One cell in the (model x GPU) experiment matrix."""
+    """One cell in the experiment matrix."""
 
     model: str
     gpu: str
@@ -53,6 +56,7 @@ class ExperimentConfig:
     gpu_memory_utilization: float = 0.90
     enforce_eager: bool = True
     max_model_len: int = 2048
+    tensor_parallel_size: int = 1
 
 
 @dataclass
@@ -97,6 +101,7 @@ def _run_experiment(config: ExperimentConfig) -> ExperimentResult:
     try:
         target = VLLMTarget(
             model=config.model,
+            tensor_parallel_size=config.tensor_parallel_size,
             gpu_memory_utilization=config.gpu_memory_utilization,
             enforce_eager=config.enforce_eager,
             max_model_len=config.max_model_len,
@@ -145,28 +150,88 @@ def _run_experiment(config: ExperimentConfig) -> ExperimentResult:
 
 
 # ---------------------------------------------------------------------------
+# GPU → model matrix
+#
+# Each GPU is paired with models that fit comfortably in its VRAM.
+# Approximate VRAM usage at fp16: ~2 GB per 1B params + KV cache overhead.
+#
+#   T4    (16 GB) → ≤ 4B dense
+#   L4    (24 GB) → ≤ 8B dense
+#   A10G  (24 GB) → ≤ 8B dense
+#   L40S  (48 GB) → ≤ 14B dense
+#   A100  (80 GB) → ≤ 27B dense
+#   H100  (80 GB) → ≤ 27B dense
+#   H200 (141 GB) → large MoE / 70B+
+# ---------------------------------------------------------------------------
+
+GPU_MODEL_MATRIX: dict[str, list[str]] = {
+    # -- Entry-tier: tiny models --
+    "T4": [
+        "Qwen/Qwen3-0.6B",
+        "google/gemma-3-1b-it",
+        "meta-llama/Llama-3.2-1B-Instruct",
+        "Qwen/Qwen3-1.7B",
+    ],
+    # -- Mid-tier: small-to-medium models --
+    "L4": [
+        "Qwen/Qwen3-4B",
+        "google/gemma-3-4b-it",
+        "meta-llama/Llama-3.2-3B-Instruct",
+        "microsoft/Phi-4-mini-instruct",
+    ],
+    "A10G": [
+        "Qwen/Qwen3-4B",
+        "Qwen/Qwen3-8B",
+        "google/gemma-3-4b-it",
+        "microsoft/Phi-4-mini-instruct",
+    ],
+    # -- High-tier: medium models --
+    "L40S": [
+        "Qwen/Qwen3-8B",
+        "Qwen/Qwen3-14B",
+        "google/gemma-3-12b-it",
+        "mistralai/Mistral-Small-3.1-24B-Instruct-2503",
+    ],
+    # -- Top-tier: large models --
+    "A100-80GB": [
+        "Qwen/Qwen3-14B",
+        "Qwen/Qwen3-32B",
+        "mistralai/Mistral-Small-3.1-24B-Instruct-2503",
+        "google/gemma-3-27b-it",
+    ],
+    "H100": [
+        "Qwen/Qwen3-14B",
+        "Qwen/Qwen3-32B",
+        "mistralai/Mistral-Small-3.1-24B-Instruct-2503",
+        "google/gemma-3-27b-it",
+    ],
+    # -- Flagship: very large / MoE models (multi-GPU) --
+    "H200": [
+        "Qwen/Qwen3-32B",
+        "mistralai/Mistral-Small-3.1-24B-Instruct-2503",
+        "google/gemma-3-27b-it",
+    ],
+}
+
+# Flat lists derived from the matrix for summary output
+ALL_GPUS: list[str] = list(GPU_MODEL_MATRIX.keys())
+ALL_MODELS: list[str] = sorted({model for models in GPU_MODEL_MATRIX.values() for model in models})
+
+
+# ---------------------------------------------------------------------------
 # GPU function factory
 #
 # Modal requires ``gpu`` at decoration time, so we generate one function per
-# GPU type from the ``GPUS`` list.
+# GPU type from the ``ALL_GPUS`` list.
 # ---------------------------------------------------------------------------
-
-MODELS = [
-    "Qwen/Qwen2.5-0.5B-Instruct",
-    "Qwen/Qwen2.5-1.5B-Instruct",
-    "meta-llama/Llama-3.2-1B-Instruct",
-    "microsoft/Phi-4-mini-instruct",
-]
-
-GPUS = ["T4", "L4", "A10G", "L40S"]
 
 
 def _register_gpu_function(gpu: str) -> modal.Function:
     @app.function(
         gpu=gpu,
-        timeout=1800,
+        timeout=3600,
         volumes={VOLUME_MOUNT: volume},
-        name=f"run_on_{gpu.lower()}",
+        name=f"run_on_{gpu.lower().replace('-', '_')}",
     )
     def _run(config: ExperimentConfig) -> ExperimentResult:
         return _run_experiment(config)
@@ -174,7 +239,7 @@ def _register_gpu_function(gpu: str) -> modal.Function:
     return _run
 
 
-GPU_FUNCTIONS: dict[str, modal.Function] = {gpu: _register_gpu_function(gpu) for gpu in GPUS}
+GPU_FUNCTIONS: dict[str, modal.Function] = {gpu: _register_gpu_function(gpu) for gpu in ALL_GPUS}
 
 
 # ---------------------------------------------------------------------------
@@ -182,11 +247,24 @@ GPU_FUNCTIONS: dict[str, modal.Function] = {gpu: _register_gpu_function(gpu) for
 # ---------------------------------------------------------------------------
 
 
+def _build_matrix() -> list[ExperimentConfig]:
+    """Build the experiment matrix from the GPU → model mapping."""
+    return [
+        ExperimentConfig(model=model, gpu=gpu)
+        for gpu, models in GPU_MODEL_MATRIX.items()
+        for model in models
+    ]
+
+
 @app.local_entrypoint()
 def main() -> None:
     """Run all experiments in the matrix and print a summary."""
-    matrix = [ExperimentConfig(model=model, gpu=gpu) for model in MODELS for gpu in GPUS]
-    print(f"Running {len(matrix)} experiments ({len(MODELS)} models x {len(GPUS)} GPUs)")
+    matrix = _build_matrix()
+    total_models = len(ALL_MODELS)
+    total_gpus = len(ALL_GPUS)
+    print(
+        f"Running {len(matrix)} experiments ({total_models} models across {total_gpus} GPU tiers)"
+    )
     print("=" * 72)
 
     # Fan out all experiments via .spawn()
@@ -222,7 +300,11 @@ def _write_summary(results: list[ExperimentResult]) -> None:
     """Serialize results to JSON and upload to the Modal volume."""
     summary = {
         "timestamp": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
-        "matrix": {"models": MODELS, "gpus": GPUS},
+        "matrix": {
+            "gpus": ALL_GPUS,
+            "models": ALL_MODELS,
+            "gpu_model_mapping": GPU_MODEL_MATRIX,
+        },
         "results": [asdict(r) for r in results],
     }
     summary_name = f"summary_{int(time.time())}.json"
