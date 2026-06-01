@@ -232,6 +232,7 @@ def _register_gpu_function(gpu: str) -> modal.Function:
         timeout=3600,
         volumes={VOLUME_MOUNT: volume},
         name=f"run_on_{gpu.lower().replace('-', '_')}",
+        serialized=True,
     )
     def _run(config: ExperimentConfig) -> ExperimentResult:
         return _run_experiment(config)
