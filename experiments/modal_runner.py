@@ -8,8 +8,7 @@ Usage::
 
     modal run experiments/modal_runner.py
 
-The experiment matrix is defined in ``EXPERIMENT_MATRIX`` at the bottom of
-this file. Edit it to add models, GPUs, or change iteration counts.
+Edit ``MODELS`` and ``GPUS`` below to change the experiment matrix.
 """
 
 from __future__ import annotations
@@ -17,12 +16,13 @@ from __future__ import annotations
 import io
 import json
 import time
+import traceback
 from dataclasses import asdict, dataclass, field
 
 import modal
 
 # ---------------------------------------------------------------------------
-# Image: vLLM pre-installed, fracture source mounted at runtime
+# Image & app
 # ---------------------------------------------------------------------------
 
 image = (
@@ -34,10 +34,10 @@ image = (
 app = modal.App("fracture-experiments", image=image)
 volume = modal.Volume.from_name("fracture-results", create_if_missing=True)
 
-RESULTS_DIR = "/results"
+VOLUME_MOUNT = "/results"
 
 # ---------------------------------------------------------------------------
-# Experiment config / result types
+# Config & result types
 # ---------------------------------------------------------------------------
 
 
@@ -58,8 +58,8 @@ class ExperimentConfig:
         return json.dumps(asdict(self))
 
     @staticmethod
-    def from_json(data: str) -> ExperimentConfig:
-        return ExperimentConfig(**json.loads(data))
+    def from_json(raw: str) -> ExperimentConfig:
+        return ExperimentConfig(**json.loads(raw))
 
 
 @dataclass
@@ -77,18 +77,7 @@ class ExperimentResult:
     error: str | None = None
 
     def to_json(self) -> str:
-        data = {
-            "config": asdict(self.config),
-            "iterations": self.iterations,
-            "findings_count": self.findings_count,
-            "crashes": self.crashes,
-            "invariant_violations": self.invariant_violations,
-            "output_divergences": self.output_divergences,
-            "elapsed_s": self.elapsed_s,
-            "findings": self.findings,
-            "error": self.error,
-        }
-        return json.dumps(data, indent=2)
+        return json.dumps(asdict(self), indent=2)
 
 
 # ---------------------------------------------------------------------------
@@ -99,6 +88,7 @@ class ExperimentResult:
 def _run_experiment(config_json: str) -> str:
     """Execute a single fuzzing campaign and return JSON result."""
     import fracture
+    from fracture.oracles.oracle import FindingKind
     from fracture.targets.vllm import VLLMTarget
 
     config = ExperimentConfig.from_json(config_json)
@@ -136,61 +126,32 @@ def _run_experiment(config_json: str) -> str:
             config=config,
             iterations=config.iterations,
             findings_count=len(findings),
-            crashes=sum(1 for f in findings if f.kind.name == "CRASH"),
-            invariant_violations=sum(1 for f in findings if f.kind.name == "INVARIANT_VIOLATION"),
-            output_divergences=sum(1 for f in findings if f.kind.name == "OUTPUT_DIVERGENCE"),
+            crashes=sum(1 for f in findings if f.kind is FindingKind.CRASH),
+            invariant_violations=sum(
+                1 for f in findings if f.kind is FindingKind.INVARIANT_VIOLATION
+            ),
+            output_divergences=sum(1 for f in findings if f.kind is FindingKind.OUTPUT_DIVERGENCE),
             elapsed_s=elapsed,
             findings=finding_dicts,
         )
     except Exception as exc:
         elapsed = time.monotonic() - start
+        tb = traceback.format_exc()
         result = ExperimentResult(
             config=config,
             elapsed_s=elapsed,
-            error=f"{type(exc).__name__}: {exc}",
+            error=f"{type(exc).__name__}: {exc}\n{tb}",
         )
 
     return result.to_json()
 
 
 # ---------------------------------------------------------------------------
-# GPU-specific Modal functions
+# GPU function factory
 #
-# Modal requires the ``gpu`` parameter at decoration time, so we define one
-# thin wrapper per GPU type. Each wrapper calls ``_run_experiment`` with the
-# same logic — only the hardware allocation differs.
-# ---------------------------------------------------------------------------
-
-
-@app.function(gpu="T4", timeout=1800, volumes={RESULTS_DIR: volume})
-def run_on_t4(config_json: str) -> str:
-    return _run_experiment(config_json)
-
-
-@app.function(gpu="L4", timeout=1800, volumes={RESULTS_DIR: volume})
-def run_on_l4(config_json: str) -> str:
-    return _run_experiment(config_json)
-
-
-@app.function(gpu="A10G", timeout=1800, volumes={RESULTS_DIR: volume})
-def run_on_a10g(config_json: str) -> str:
-    return _run_experiment(config_json)
-
-
-@app.function(gpu="L40S", timeout=1800, volumes={RESULTS_DIR: volume})
-def run_on_l40s(config_json: str) -> str:
-    return _run_experiment(config_json)
-
-
-GPU_FUNCTIONS: dict[str, modal.Function] = {
-    "T4": run_on_t4,
-    "L4": run_on_l4,
-    "A10G": run_on_a10g,
-    "L40S": run_on_l40s,
-}
-
-# ---------------------------------------------------------------------------
-# Experiment matrix
+# Modal requires ``gpu`` at decoration time, so we generate one function per
+# GPU type from the ``GPUS`` list. This avoids copy-pasting identical
+# wrappers for every GPU.
 # ---------------------------------------------------------------------------
 
 MODELS = [
@@ -202,68 +163,98 @@ MODELS = [
 
 GPUS = ["T4", "L4", "A10G", "L40S"]
 
-EXPERIMENT_MATRIX: list[ExperimentConfig] = [
-    ExperimentConfig(model=model, gpu=gpu) for model in MODELS for gpu in GPUS
-]
+
+def _register_gpu_function(gpu: str) -> modal.Function:
+    @app.function(
+        gpu=gpu,
+        timeout=1800,
+        volumes={VOLUME_MOUNT: volume},
+        name=f"run_on_{gpu.lower()}",
+    )
+    def _run(config_json: str) -> str:
+        return _run_experiment(config_json)
+
+    return _run
+
+
+GPU_FUNCTIONS: dict[str, modal.Function] = {gpu: _register_gpu_function(gpu) for gpu in GPUS}
 
 
 # ---------------------------------------------------------------------------
-# Local entrypoint: fan out all experiments in parallel
+# Local entrypoint
 # ---------------------------------------------------------------------------
+
+
+def _build_matrix() -> list[ExperimentConfig]:
+    return [ExperimentConfig(model=model, gpu=gpu) for model in MODELS for gpu in GPUS]
+
+
+def _parse_result(result_json: str) -> ExperimentResult:
+    """Deserialize an ExperimentResult from its JSON representation."""
+    data: dict[str, object] = json.loads(result_json)
+    config_data = data.get("config")
+    if not isinstance(config_data, dict):
+        msg = f"Expected 'config' dict, got {type(config_data)}"
+        raise ValueError(msg)
+    config = ExperimentConfig(**config_data)
+
+    findings_raw = data.get("findings", [])
+    findings: list[dict[str, str]] = []
+    if isinstance(findings_raw, list):
+        for entry in findings_raw:
+            if isinstance(entry, dict):
+                findings.append({str(k): str(v) for k, v in entry.items()})
+
+    return ExperimentResult(
+        config=config,
+        iterations=int(data.get("iterations", 0) or 0),
+        findings_count=int(data.get("findings_count", 0) or 0),
+        crashes=int(data.get("crashes", 0) or 0),
+        invariant_violations=int(data.get("invariant_violations", 0) or 0),
+        output_divergences=int(data.get("output_divergences", 0) or 0),
+        elapsed_s=float(data.get("elapsed_s", 0.0) or 0.0),
+        findings=findings,
+        error=str(data["error"]) if data.get("error") else None,
+    )
 
 
 @app.local_entrypoint()
 def main() -> None:
     """Run all experiments in the matrix and print a summary."""
-    print(
-        f"Running {len(EXPERIMENT_MATRIX)} experiments ({len(MODELS)} models x {len(GPUS)} GPUs)"
-    )
+    matrix = _build_matrix()
+    print(f"Running {len(matrix)} experiments ({len(MODELS)} models x {len(GPUS)} GPUs)")
     print("=" * 72)
 
-    # Group configs by GPU and fan out via .map() per GPU type
-    configs_by_gpu: dict[str, list[str]] = {}
-    for config in EXPERIMENT_MATRIX:
-        configs_by_gpu.setdefault(config.gpu, []).append(config.to_json())
-
-    # Spawn all experiments across all GPU types
+    # Fan out all experiments via .spawn()
     handles: list[tuple[ExperimentConfig, modal.FunctionCall]] = []
-    for gpu, config_jsons in configs_by_gpu.items():
-        fn = GPU_FUNCTIONS[gpu]
-        for config_json in config_jsons:
-            config = ExperimentConfig.from_json(config_json)
-            handle = fn.spawn(config_json)
-            handles.append((config, handle))
+    for config in matrix:
+        fn = GPU_FUNCTIONS[config.gpu]
+        handle = fn.spawn(config.to_json())
+        handles.append((config, handle))
 
     # Collect results
-    results: list[dict[str, str | int | float | None]] = []
+    results: list[ExperimentResult] = []
     for config, handle in handles:
         tag = f"[{config.gpu}] {config.model}"
         try:
             result_json = handle.get()
-            result_data = json.loads(result_json)
-            findings = result_data["findings_count"]
-            elapsed = result_data["elapsed_s"]
-            error = result_data.get("error")
-            if error:
-                print(f"  FAIL  {tag}: {error}")
+            result = _parse_result(result_json)
+            if result.error:
+                print(f"  FAIL  {tag}: {result.error}")
             else:
-                print(f"  OK    {tag}: {findings} findings in {elapsed:.1f}s")
-            results.append(result_data)
+                print(
+                    f"  OK    {tag}: {result.findings_count} findings in {result.elapsed_s:.1f}s"
+                )
+            results.append(result)
         except Exception as exc:
             print(f"  ERROR {tag}: {exc}")
-            results.append(
-                {
-                    "config": {"model": config.model, "gpu": config.gpu},
-                    "error": str(exc),
-                }
-            )
+            results.append(ExperimentResult(config=config, error=str(exc)))
 
-    # Write summary to volume via batch_upload API (local entrypoint
-    # does not have the volume mounted as a filesystem path).
+    # Write summary to volume
     summary = {
         "timestamp": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
         "matrix": {"models": MODELS, "gpus": GPUS},
-        "results": results,
+        "results": [json.loads(r.to_json()) for r in results],
     }
     summary_name = f"summary_{int(time.time())}.json"
     summary_bytes = json.dumps(summary, indent=2).encode()
@@ -272,8 +263,8 @@ def main() -> None:
     print("=" * 72)
     print(f"Summary written to volume: {summary_name}")
 
-    # Print aggregate
+    # Aggregate
     total = len(results)
-    ok = sum(1 for r in results if not r.get("error"))
-    total_findings = sum(r.get("findings_count", 0) for r in results)
+    ok = sum(1 for r in results if not r.error)
+    total_findings = sum(r.findings_count for r in results)
     print(f"\n{ok}/{total} experiments succeeded, {total_findings} total findings")
