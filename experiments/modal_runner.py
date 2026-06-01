@@ -16,7 +16,6 @@ VRAM.
 
 from __future__ import annotations
 
-import concurrent.futures
 import io
 import json
 import time
@@ -56,7 +55,7 @@ class ExperimentConfig:
     iterations: int = 500
     seed: int = 42
     warmup_requests: int = 50
-    gpu_memory_utilization: float = 0.70
+    gpu_memory_utilization: float = 0.90
     enforce_eager: bool = True
     max_model_len: int = 2048
     tensor_parallel_size: int = 1
@@ -327,37 +326,39 @@ ALL_MODELS: list[str] = sorted({model for models in GPU_MODEL_MATRIX.values() fo
 # ---------------------------------------------------------------------------
 
 
-@app.function(gpu="T4", timeout=3600, volumes={VOLUME_MOUNT: volume})
+@app.function(gpu="T4", timeout=3600, volumes={VOLUME_MOUNT: volume}, single_use_containers=True)
 def run_on_t4(config: ExperimentConfig) -> ExperimentResult:
     return _run_experiment(config)
 
 
-@app.function(gpu="L4", timeout=3600, volumes={VOLUME_MOUNT: volume})
+@app.function(gpu="L4", timeout=3600, volumes={VOLUME_MOUNT: volume}, single_use_containers=True)
 def run_on_l4(config: ExperimentConfig) -> ExperimentResult:
     return _run_experiment(config)
 
 
-@app.function(gpu="A10G", timeout=3600, volumes={VOLUME_MOUNT: volume})
+@app.function(gpu="A10G", timeout=3600, volumes={VOLUME_MOUNT: volume}, single_use_containers=True)
 def run_on_a10g(config: ExperimentConfig) -> ExperimentResult:
     return _run_experiment(config)
 
 
-@app.function(gpu="L40S", timeout=3600, volumes={VOLUME_MOUNT: volume})
+@app.function(gpu="L40S", timeout=3600, volumes={VOLUME_MOUNT: volume}, single_use_containers=True)
 def run_on_l40s(config: ExperimentConfig) -> ExperimentResult:
     return _run_experiment(config)
 
 
-@app.function(gpu="A100-80GB", timeout=3600, volumes={VOLUME_MOUNT: volume})
+@app.function(
+    gpu="A100-80GB", timeout=3600, volumes={VOLUME_MOUNT: volume}, single_use_containers=True
+)
 def run_on_a100_80gb(config: ExperimentConfig) -> ExperimentResult:
     return _run_experiment(config)
 
 
-@app.function(gpu="H100", timeout=3600, volumes={VOLUME_MOUNT: volume})
+@app.function(gpu="H100", timeout=3600, volumes={VOLUME_MOUNT: volume}, single_use_containers=True)
 def run_on_h100(config: ExperimentConfig) -> ExperimentResult:
     return _run_experiment(config)
 
 
-@app.function(gpu="H200", timeout=3600, volumes={VOLUME_MOUNT: volume})
+@app.function(gpu="H200", timeout=3600, volumes={VOLUME_MOUNT: volume}, single_use_containers=True)
 def run_on_h200(config: ExperimentConfig) -> ExperimentResult:
     return _run_experiment(config)
 
@@ -387,32 +388,6 @@ def _build_matrix() -> list[ExperimentConfig]:
     ]
 
 
-def _run_gpu_batch(gpu: str, configs: list[ExperimentConfig]) -> list[ExperimentResult]:
-    """Run all models for a single GPU type sequentially.
-
-    Sequential execution within a GPU tier prevents Modal from colocating
-    multiple containers on the same physical GPU, avoiding OOM from shared
-    VRAM.  Different GPU tiers still run in parallel.
-    """
-    results: list[ExperimentResult] = []
-    func = GPU_FUNCTIONS[gpu]
-    for config in configs:
-        tag = f"[{config.gpu}] {config.model}"
-        try:
-            result: ExperimentResult = func.remote(config)
-            if result.error:
-                print(f"  FAIL  {tag}: {result.error}")
-            else:
-                print(
-                    f"  OK    {tag}: {result.findings_count} findings in {result.elapsed_s:.1f}s"
-                )
-            results.append(result)
-        except Exception as exc:
-            print(f"  ERROR {tag}: {exc}")
-            results.append(ExperimentResult(config=config, error=str(exc)))
-    return results
-
-
 @app.local_entrypoint()
 def main() -> None:
     """Run all experiments in the matrix and print a summary."""
@@ -424,19 +399,26 @@ def main() -> None:
     )
     print("=" * 72)
 
-    # Group experiments by GPU type for sequential execution within each tier
-    gpu_batches: dict[str, list[ExperimentConfig]] = {}
-    for config in matrix:
-        gpu_batches.setdefault(config.gpu, []).append(config)
+    # Fan out all experiments via .spawn() -- each gets a fresh container
+    # (single_use_containers=True prevents GPU memory leaking across runs)
+    handles = [(config, GPU_FUNCTIONS[config.gpu].spawn(config)) for config in matrix]
 
-    # Launch one thread per GPU tier; within each tier, models run sequentially
+    # Collect typed results
     results: list[ExperimentResult] = []
-    with concurrent.futures.ThreadPoolExecutor(max_workers=len(gpu_batches)) as pool:
-        futures = {
-            pool.submit(_run_gpu_batch, gpu, configs): gpu for gpu, configs in gpu_batches.items()
-        }
-        for future in concurrent.futures.as_completed(futures):
-            results.extend(future.result())
+    for config, handle in handles:
+        tag = f"[{config.gpu}] {config.model}"
+        try:
+            result: ExperimentResult = handle.get()
+            if result.error:
+                print(f"  FAIL  {tag}: {result.error}")
+            else:
+                print(
+                    f"  OK    {tag}: {result.findings_count} findings in {result.elapsed_s:.1f}s"
+                )
+            results.append(result)
+        except Exception as exc:
+            print(f"  ERROR {tag}: {exc}")
+            results.append(ExperimentResult(config=config, error=str(exc)))
 
     _write_summary(results)
 
