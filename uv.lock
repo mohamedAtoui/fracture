@@ -1121,7 +1121,7 @@ experiments = [
 [package.metadata]
 requires-dist = [
     { name = "sglang", specifier = ">=0.5.0" },
-    { name = "vllm", specifier = ">=0.18.0" },
+    { name = "vllm", specifier = "==0.21.0" },
 ]
 
 [package.metadata.requires-dev]
