@@ -29,9 +29,11 @@ import modal
 # ---------------------------------------------------------------------------
 
 image = (
-    modal.Image.debian_slim(python_version="3.12")
-    .pip_install("vllm>=0.18.0")
+    modal.Image.from_registry("nvidia/cuda:12.9.0-devel-ubuntu22.04", add_python="3.12")
+    .entrypoint([])
+    .uv_pip_install("vllm==0.21.0")
     .add_local_python_source("fracture", copy=True)
+    .env({"VLLM_ENABLE_V1_MULTIPROCESSING": "0"})
 )
 
 app = modal.App("fracture-experiments", image=image)
@@ -92,11 +94,6 @@ class ExperimentResult:
 
 def _run_experiment(config: ExperimentConfig) -> ExperimentResult:
     """Execute a single fuzzing campaign. Called inside a GPU container."""
-    import os
-
-    # Force in-process engine so Fracture can access vLLM internals directly
-    os.environ["VLLM_ENABLE_V1_MULTIPROCESSING"] = "0"
-
     import fracture
     from fracture.oracles.oracle import FindingKind
     from fracture.targets.vllm import VLLMTarget
