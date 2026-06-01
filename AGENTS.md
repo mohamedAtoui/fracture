@@ -13,10 +13,11 @@
 ## Typing
 
 - **`Any` is banned.** Never use `typing.Any`. Define proper type aliases (`Metadata`, `EngineSpecificState`, `EngineKwargValue`, etc.) or use union types.
-- **`hasattr`/`getattr`/`setattr` are banned.** Access attributes directly using their declared types. If the type doesn't declare an attribute, fix the type stub or protocol — don't use runtime introspection.
+- **`hasattr`/`getattr`/`setattr` are banned.** Access attributes directly using their declared types. If the type doesn't declare an attribute, fix the type or protocol — don't use runtime introspection.
+- **`type: ignore` is banned.** Use `isinstance` assertions to narrow types instead. If a library returns an abstract type and you need a concrete subclass, assert the isinstance at runtime.
 - **Use `dict[K, V]`** lowercase, not `Dict[K, V]` from `typing`.
 - **Use library types directly.** When integrating an external library, import and use its real types. Never type a library object as `Any` or `object`.
-  - vLLM: `from vllm import LLM`, `from vllm.v1.core.sched.scheduler import Scheduler`, `from vllm.v1.core.kv_cache_manager import KVCacheManager`
+  - vLLM: `from vllm import LLM`, `from vllm.v1.core.sched.scheduler import Scheduler`, `from vllm.v1.core.kv_cache_manager import KVCacheManager`, `from vllm.v1.core.block_pool import BlockPool, BlockHashToBlockMap`, `from vllm.v1.core.kv_cache_utils import KVCacheBlock, BlockHashWithGroupId`, `from vllm.v1.core.kv_cache_coordinator import KVCacheCoordinator`, `from vllm.v1.core.single_type_kv_cache_manager import SingleTypeKVCacheManager`, `from vllm.v1.engine.core import EngineCore`, `from vllm.v1.engine.core_client import InprocClient`, `from vllm.v1.request import Request`
   - SGLang: `from sglang.srt.managers.scheduler import Scheduler`, `from sglang.srt.mem_cache.radix_cache import RadixCache`, `from sglang.srt.managers.schedule_batch import ScheduleBatch, Req`
 
 ## Imports
