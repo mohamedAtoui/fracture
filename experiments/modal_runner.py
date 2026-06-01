@@ -82,6 +82,8 @@ class ExperimentResult:
     crashes: int = 0
     invariant_violations: int = 0
     output_divergences: int = 0
+    accounting_mismatches: int = 0
+    memory_leaks: int = 0
     elapsed_s: float = 0.0
     findings: list[FindingSummary] = field(default_factory=list)
     error: str | None = None
@@ -228,6 +230,10 @@ def _run_experiment(config: ExperimentConfig) -> ExperimentResult:
                 1 for f in findings if f.kind is FindingKind.INVARIANT_VIOLATION
             ),
             output_divergences=sum(1 for f in findings if f.kind is FindingKind.OUTPUT_DIVERGENCE),
+            accounting_mismatches=sum(
+                1 for f in findings if f.kind is FindingKind.ACCOUNTING_MISMATCH
+            ),
+            memory_leaks=sum(1 for f in findings if f.kind is FindingKind.MEMORY_LEAK),
             elapsed_s=elapsed,
             findings=summaries,
         )
@@ -417,7 +423,17 @@ def main() -> None:
     total = len(results)
     ok = sum(1 for r in results if not r.error)
     total_findings = sum(r.findings_count for r in results)
+    total_crashes = sum(r.crashes for r in results)
+    total_invariant = sum(r.invariant_violations for r in results)
+    total_divergences = sum(r.output_divergences for r in results)
+    total_accounting = sum(r.accounting_mismatches for r in results)
+    total_leaks = sum(r.memory_leaks for r in results)
     print(f"\n{ok}/{total} experiments succeeded, {total_findings} total findings")
+    print(
+        f"  CRASH: {total_crashes} | INVARIANT: {total_invariant} | "
+        f"OUTPUT_DIVERGENCE: {total_divergences} | ACCOUNTING: {total_accounting} | "
+        f"MEMORY_LEAK: {total_leaks}"
+    )
 
 
 def _write_summary(results: list[ExperimentResult]) -> None:
