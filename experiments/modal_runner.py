@@ -31,9 +31,7 @@ import modal
 image = (
     modal.Image.from_registry("nvidia/cuda:12.9.0-devel-ubuntu22.04", add_python="3.12")
     .entrypoint([])
-    .add_local_file("pyproject.toml", "/root/fracture/pyproject.toml", copy=True)
-    .add_local_dir("src", "/root/fracture/src", copy=True)
-    .run_commands("pip install /root/fracture")
+    .pip_install_from_pyproject("pyproject.toml")
     .add_local_python_source("fracture")
     .env({"VLLM_ENABLE_V1_MULTIPROCESSING": "0"})
 )
