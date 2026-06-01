@@ -52,10 +52,10 @@ class ExperimentConfig:
 
     model: str
     gpu: str
-    iterations: int = 200
+    iterations: int = 500
     seed: int = 42
     warmup_requests: int = 50
-    gpu_memory_utilization: float = 0.90
+    gpu_memory_utilization: float = 0.70
     enforce_eager: bool = True
     max_model_len: int = 2048
     tensor_parallel_size: int = 1
@@ -95,10 +95,98 @@ class ExperimentResult:
 def _run_experiment(config: ExperimentConfig) -> ExperimentResult:
     """Execute a single fuzzing campaign. Called inside a GPU container."""
     import fracture
+    from fracture.mutators import (
+        BlockBoundaryCorruptMutator,
+        BlockCorruptMutator,
+        BlockSwapMutator,
+        BlockTableAliasMutator,
+        BlockTableTruncationMutator,
+        ComposeMutator,
+        CowViolationMutator,
+        CrossContaminationMutator,
+        DoubleAllocMutator,
+        IntraStepReuseMutator,
+        PartialPrefixEvictMutator,
+        PhantomPrefixMutator,
+        PoolExhaustionMutator,
+        PrefixCorruptMutator,
+        PrefixEvictMutator,
+        PrefixNamespaceCollisionMutator,
+        RefCountLeakMutator,
+        RefCountUnderflowMutator,
+        SchedulerReorderMutator,
+        StaleBlockMutator,
+        UnboundedPrefixGrowthMutator,
+    )
+    from fracture.mutators.scheduler import (
+        ChunkBoundaryShiftMutator,
+        CompletionWithoutCleanupMutator,
+        DuplicateRequestMutator,
+        PreemptionAccountingMutator,
+        PriorityInversionMutator,
+        RunningExceedsCapacityMutator,
+        StatusMismatchMutator,
+        TokenCountCorruptionMutator,
+    )
+    from fracture.oracles import (
+        AccountingOracle,
+        CompositeOracle,
+        CrashOracle,
+        InvariantOracle,
+        MemoryLeakOracle,
+        OutputDivergenceOracle,
+    )
     from fracture.oracles.oracle import FindingKind
     from fracture.targets.vllm import VLLMTarget
 
     start = time.monotonic()
+
+    mutator = ComposeMutator(
+        [
+            # Cache: block table
+            BlockSwapMutator(),
+            BlockCorruptMutator(),
+            BlockBoundaryCorruptMutator(),
+            BlockTableAliasMutator(),
+            BlockTableTruncationMutator(),
+            CrossContaminationMutator(),
+            StaleBlockMutator(),
+            # Cache: block lifecycle
+            CowViolationMutator(),
+            DoubleAllocMutator(),
+            IntraStepReuseMutator(),
+            RefCountLeakMutator(),
+            RefCountUnderflowMutator(),
+            PoolExhaustionMutator(),
+            # Cache: prefix cache
+            PrefixCorruptMutator(),
+            PrefixEvictMutator(),
+            PartialPrefixEvictMutator(),
+            PhantomPrefixMutator(),
+            PrefixNamespaceCollisionMutator(),
+            UnboundedPrefixGrowthMutator(),
+            # Scheduler
+            SchedulerReorderMutator(),
+            ChunkBoundaryShiftMutator(),
+            CompletionWithoutCleanupMutator(),
+            DuplicateRequestMutator(),
+            PreemptionAccountingMutator(),
+            PriorityInversionMutator(),
+            RunningExceedsCapacityMutator(),
+            StatusMismatchMutator(),
+            TokenCountCorruptionMutator(),
+        ]
+    )
+
+    oracle = CompositeOracle(
+        [
+            CrashOracle(),
+            InvariantOracle(),
+            OutputDivergenceOracle(),
+            AccountingOracle(),
+            MemoryLeakOracle(),
+        ]
+    )
 
     try:
         target = VLLMTarget(
@@ -112,6 +200,8 @@ def _run_experiment(config: ExperimentConfig) -> ExperimentResult:
 
         findings = fracture.fuzz(
             target,
+            mutator=mutator,
+            oracle=oracle,
             iterations=config.iterations,
             seed=config.seed,
             warmup_requests=config.warmup_requests,
@@ -167,47 +257,49 @@ def _run_experiment(config: ExperimentConfig) -> ExperimentResult:
 # ---------------------------------------------------------------------------
 
 GPU_MODEL_MATRIX: dict[str, list[str]] = {
-    # -- Entry-tier: tiny models --
+    # -- Entry-tier: tiny models (T4 = 16 GB) --
     "T4": [
         "Qwen/Qwen3-0.6B",
         "Qwen/Qwen3-1.7B",
         "HuggingFaceTB/SmolLM2-1.7B-Instruct",
         "TinyLlama/TinyLlama-1.1B-Chat-v1.0",
     ],
-    # -- Mid-tier: small-to-medium models --
+    # -- Mid-tier: small models (L4 = 24 GB, ~2-3 GB overhead) --
     "L4": [
+        "Qwen/Qwen3-0.6B",
         "Qwen/Qwen3-4B",
-        "microsoft/Phi-4-mini-instruct",
         "HuggingFaceTB/SmolLM2-1.7B-Instruct",
-        "Qwen/Qwen3-1.7B",
+        "TinyLlama/TinyLlama-1.1B-Chat-v1.0",
     ],
+    # -- Mid-tier: small-to-medium models (A10G = 24 GB, more VRAM avail) --
     "A10G": [
         "Qwen/Qwen3-4B",
         "Qwen/Qwen3-8B",
         "microsoft/Phi-4-mini-instruct",
         "Qwen/Qwen3-1.7B",
     ],
-    # -- High-tier: medium models --
+    # -- High-tier: medium models (L40S = 48 GB) --
     "L40S": [
         "Qwen/Qwen3-8B",
         "Qwen/Qwen3-14B",
         "microsoft/Phi-4-mini-instruct",
-        "mistralai/Mistral-Small-3.1-24B-Instruct-2503",
+        "Qwen/Qwen3-4B",
     ],
-    # -- Top-tier: large models --
+    # -- Top-tier: medium-large models (A100 = 80 GB, ~8-10 GB overhead) --
     "A100-80GB": [
-        "Qwen/Qwen3-14B",
-        "Qwen/Qwen3-32B",
-        "mistralai/Mistral-Small-3.1-24B-Instruct-2503",
         "Qwen/Qwen3-8B",
+        "Qwen/Qwen3-14B",
+        "microsoft/Phi-4-mini-instruct",
+        "Qwen/Qwen3-4B",
     ],
+    # -- Top-tier: large models (H100 = 80 GB) --
     "H100": [
         "Qwen/Qwen3-14B",
         "Qwen/Qwen3-32B",
-        "mistralai/Mistral-Small-3.1-24B-Instruct-2503",
         "Qwen/Qwen3-8B",
+        "microsoft/Phi-4-mini-instruct",
     ],
-    # -- Flagship: very large / MoE models (multi-GPU) --
+    # -- Flagship: very large models (H200 = 141 GB) --
     "H200": [
         "Qwen/Qwen3-32B",
         "mistralai/Mistral-Small-3.1-24B-Instruct-2503",
