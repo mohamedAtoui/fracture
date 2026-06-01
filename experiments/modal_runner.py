@@ -92,6 +92,11 @@ class ExperimentResult:
 
 def _run_experiment(config: ExperimentConfig) -> ExperimentResult:
     """Execute a single fuzzing campaign. Called inside a GPU container."""
+    import os
+
+    # Force in-process engine so Fracture can access vLLM internals directly
+    os.environ["VLLM_ENABLE_V1_MULTIPROCESSING"] = "0"
+
     import fracture
     from fracture.oracles.oracle import FindingKind
     from fracture.targets.vllm import VLLMTarget
@@ -168,28 +173,28 @@ GPU_MODEL_MATRIX: dict[str, list[str]] = {
     # -- Entry-tier: tiny models --
     "T4": [
         "Qwen/Qwen3-0.6B",
-        "google/gemma-3-1b-it",
-        "meta-llama/Llama-3.2-1B-Instruct",
         "Qwen/Qwen3-1.7B",
+        "HuggingFaceTB/SmolLM2-1.7B-Instruct",
+        "TinyLlama/TinyLlama-1.1B-Chat-v1.0",
     ],
     # -- Mid-tier: small-to-medium models --
     "L4": [
         "Qwen/Qwen3-4B",
-        "google/gemma-3-4b-it",
-        "meta-llama/Llama-3.2-3B-Instruct",
         "microsoft/Phi-4-mini-instruct",
+        "HuggingFaceTB/SmolLM2-1.7B-Instruct",
+        "Qwen/Qwen3-1.7B",
     ],
     "A10G": [
         "Qwen/Qwen3-4B",
         "Qwen/Qwen3-8B",
-        "google/gemma-3-4b-it",
         "microsoft/Phi-4-mini-instruct",
+        "Qwen/Qwen3-1.7B",
     ],
     # -- High-tier: medium models --
     "L40S": [
         "Qwen/Qwen3-8B",
         "Qwen/Qwen3-14B",
-        "google/gemma-3-12b-it",
+        "microsoft/Phi-4-mini-instruct",
         "mistralai/Mistral-Small-3.1-24B-Instruct-2503",
     ],
     # -- Top-tier: large models --
@@ -197,19 +202,19 @@ GPU_MODEL_MATRIX: dict[str, list[str]] = {
         "Qwen/Qwen3-14B",
         "Qwen/Qwen3-32B",
         "mistralai/Mistral-Small-3.1-24B-Instruct-2503",
-        "google/gemma-3-27b-it",
+        "Qwen/Qwen3-8B",
     ],
     "H100": [
         "Qwen/Qwen3-14B",
         "Qwen/Qwen3-32B",
         "mistralai/Mistral-Small-3.1-24B-Instruct-2503",
-        "google/gemma-3-27b-it",
+        "Qwen/Qwen3-8B",
     ],
     # -- Flagship: very large / MoE models (multi-GPU) --
     "H200": [
         "Qwen/Qwen3-32B",
         "mistralai/Mistral-Small-3.1-24B-Instruct-2503",
-        "google/gemma-3-27b-it",
+        "Qwen/Qwen3-14B",
     ],
 }
 
