@@ -17,7 +17,7 @@ classifiers = [
     "Topic :: Scientific/Engineering :: Artificial Intelligence",
     "Typing :: Typed",
 ]
-dependencies = ["vllm>=0.18.0", "sglang>=0.5.0"]
+dependencies = ["vllm==0.21.0", "sglang>=0.5.0"]
 
 [project.urls]
 Repository = "https://github.com/botirk38/fracture"
