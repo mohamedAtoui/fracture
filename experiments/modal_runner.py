@@ -16,6 +16,7 @@ VRAM.
 
 from __future__ import annotations
 
+import concurrent.futures
 import io
 import json
 import time
@@ -386,6 +387,32 @@ def _build_matrix() -> list[ExperimentConfig]:
     ]
 
 
+def _run_gpu_batch(gpu: str, configs: list[ExperimentConfig]) -> list[ExperimentResult]:
+    """Run all models for a single GPU type sequentially.
+
+    Sequential execution within a GPU tier prevents Modal from colocating
+    multiple containers on the same physical GPU, avoiding OOM from shared
+    VRAM.  Different GPU tiers still run in parallel.
+    """
+    results: list[ExperimentResult] = []
+    func = GPU_FUNCTIONS[gpu]
+    for config in configs:
+        tag = f"[{config.gpu}] {config.model}"
+        try:
+            result: ExperimentResult = func.remote(config)
+            if result.error:
+                print(f"  FAIL  {tag}: {result.error}")
+            else:
+                print(
+                    f"  OK    {tag}: {result.findings_count} findings in {result.elapsed_s:.1f}s"
+                )
+            results.append(result)
+        except Exception as exc:
+            print(f"  ERROR {tag}: {exc}")
+            results.append(ExperimentResult(config=config, error=str(exc)))
+    return results
+
+
 @app.local_entrypoint()
 def main() -> None:
     """Run all experiments in the matrix and print a summary."""
@@ -397,25 +424,19 @@ def main() -> None:
     )
     print("=" * 72)
 
-    # Fan out all experiments via .spawn()
-    handles = [(config, GPU_FUNCTIONS[config.gpu].spawn(config)) for config in matrix]
+    # Group experiments by GPU type for sequential execution within each tier
+    gpu_batches: dict[str, list[ExperimentConfig]] = {}
+    for config in matrix:
+        gpu_batches.setdefault(config.gpu, []).append(config)
 
-    # Collect typed results
+    # Launch one thread per GPU tier; within each tier, models run sequentially
     results: list[ExperimentResult] = []
-    for config, handle in handles:
-        tag = f"[{config.gpu}] {config.model}"
-        try:
-            result: ExperimentResult = handle.get()
-            if result.error:
-                print(f"  FAIL  {tag}: {result.error}")
-            else:
-                print(
-                    f"  OK    {tag}: {result.findings_count} findings in {result.elapsed_s:.1f}s"
-                )
-            results.append(result)
-        except Exception as exc:
-            print(f"  ERROR {tag}: {exc}")
-            results.append(ExperimentResult(config=config, error=str(exc)))
+    with concurrent.futures.ThreadPoolExecutor(max_workers=len(gpu_batches)) as pool:
+        futures = {
+            pool.submit(_run_gpu_batch, gpu, configs): gpu for gpu, configs in gpu_batches.items()
+        }
+        for future in concurrent.futures.as_completed(futures):
+            results.extend(future.result())
 
     _write_summary(results)
 
