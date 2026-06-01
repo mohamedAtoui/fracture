@@ -14,6 +14,7 @@ this file. Edit it to add models, GPUs, or change iteration counts.
 
 from __future__ import annotations
 
+import io
 import json
 import time
 from dataclasses import asdict, dataclass, field
@@ -257,18 +258,19 @@ def main() -> None:
                 }
             )
 
-    # Write summary to volume
+    # Write summary to volume via batch_upload API (local entrypoint
+    # does not have the volume mounted as a filesystem path).
     summary = {
         "timestamp": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
         "matrix": {"models": MODELS, "gpus": GPUS},
         "results": results,
     }
-    summary_path = f"{RESULTS_DIR}/summary_{int(time.time())}.json"
-    with open(summary_path, "w") as f:
-        json.dump(summary, f, indent=2)
-    volume.commit()
+    summary_name = f"summary_{int(time.time())}.json"
+    summary_bytes = json.dumps(summary, indent=2).encode()
+    with volume.batch_upload(force=True) as batch:
+        batch.put_file(io.BytesIO(summary_bytes), f"/{summary_name}")
     print("=" * 72)
-    print(f"Summary written to volume at {summary_path}")
+    print(f"Summary written to volume: {summary_name}")
 
     # Print aggregate
     total = len(results)
