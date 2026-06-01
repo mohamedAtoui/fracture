@@ -219,28 +219,57 @@ ALL_MODELS: list[str] = sorted({model for models in GPU_MODEL_MATRIX.values() fo
 
 
 # ---------------------------------------------------------------------------
-# GPU function factory
+# Per-GPU Modal functions (global scope, no serialized=True needed)
 #
-# Modal requires ``gpu`` at decoration time, so we generate one function per
-# GPU type from the ``ALL_GPUS`` list.
+# Modal requires ``gpu`` at decoration time and functions in global scope.
+# One function per GPU type; each delegates to ``_run_experiment``.
 # ---------------------------------------------------------------------------
 
 
-def _register_gpu_function(gpu: str) -> modal.Function:
-    @app.function(
-        gpu=gpu,
-        timeout=3600,
-        volumes={VOLUME_MOUNT: volume},
-        name=f"run_on_{gpu.lower().replace('-', '_')}",
-        serialized=True,
-    )
-    def _run(config: ExperimentConfig) -> ExperimentResult:
-        return _run_experiment(config)
-
-    return _run
+@app.function(gpu="T4", timeout=3600, volumes={VOLUME_MOUNT: volume})
+def run_on_t4(config: ExperimentConfig) -> ExperimentResult:
+    return _run_experiment(config)
 
 
-GPU_FUNCTIONS: dict[str, modal.Function] = {gpu: _register_gpu_function(gpu) for gpu in ALL_GPUS}
+@app.function(gpu="L4", timeout=3600, volumes={VOLUME_MOUNT: volume})
+def run_on_l4(config: ExperimentConfig) -> ExperimentResult:
+    return _run_experiment(config)
+
+
+@app.function(gpu="A10G", timeout=3600, volumes={VOLUME_MOUNT: volume})
+def run_on_a10g(config: ExperimentConfig) -> ExperimentResult:
+    return _run_experiment(config)
+
+
+@app.function(gpu="L40S", timeout=3600, volumes={VOLUME_MOUNT: volume})
+def run_on_l40s(config: ExperimentConfig) -> ExperimentResult:
+    return _run_experiment(config)
+
+
+@app.function(gpu="A100-80GB", timeout=3600, volumes={VOLUME_MOUNT: volume})
+def run_on_a100_80gb(config: ExperimentConfig) -> ExperimentResult:
+    return _run_experiment(config)
+
+
+@app.function(gpu="H100", timeout=3600, volumes={VOLUME_MOUNT: volume})
+def run_on_h100(config: ExperimentConfig) -> ExperimentResult:
+    return _run_experiment(config)
+
+
+@app.function(gpu="H200", timeout=3600, volumes={VOLUME_MOUNT: volume})
+def run_on_h200(config: ExperimentConfig) -> ExperimentResult:
+    return _run_experiment(config)
+
+
+GPU_FUNCTIONS: dict[str, modal.Function] = {
+    "T4": run_on_t4,
+    "L4": run_on_l4,
+    "A10G": run_on_a10g,
+    "L40S": run_on_l40s,
+    "A100-80GB": run_on_a100_80gb,
+    "H100": run_on_h100,
+    "H200": run_on_h200,
+}
 
 
 # ---------------------------------------------------------------------------
