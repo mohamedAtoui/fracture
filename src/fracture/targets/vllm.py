@@ -190,11 +190,12 @@ class VLLMTarget(BaseTarget):
         self._restore_scheduler(state.scheduler, snapshot.scheduler)
 
     def step(self) -> StepResult:
-        """Execute one scheduler step and an output probe.
+        """Execute one scheduler step.
 
-        Runs ``scheduler.schedule()`` to advance the engine, then performs
-        a lightweight ``generate()`` probe to capture output tokens for
-        the output divergence oracle.
+        Runs ``scheduler.schedule()`` to advance the engine under
+        potentially corrupted state.  This is fast (~1 ms) and cannot
+        hang, unlike ``generate()`` which allocates new blocks and can
+        block indefinitely on corrupted state.
         """
         state = self._ensure_engine()
         try:
@@ -202,21 +203,8 @@ class VLLMTarget(BaseTarget):
         except Exception as exc:
             return StepResult(crashed=True, exception=exc)
 
-        # Lightweight output probe: generate a few tokens on a fixed prompt
-        # to detect whether the corrupted state caused output divergence.
-        output_tokens: list[list[int]] | None = None
-        try:
-            probe_output = state.engine.generate(
-                "The capital of France is",
-                SamplingParams(max_tokens=16, temperature=0.0),
-            )
-            output_tokens = [list(out.outputs[0].token_ids) for out in probe_output]
-        except Exception:
-            logger.debug("Output probe failed after step", exc_info=True)
-
         return StepResult(
             crashed=False,
-            output_tokens=output_tokens,
             metadata={"schedule_output": str(output)},
         )
 
