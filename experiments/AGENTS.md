@@ -7,7 +7,8 @@
 ## Rules
 
 - Experiments live outside `src/fracture/` -- they are runner scripts, not library code.
-- GPU-specific Modal functions must each call the shared `_run_experiment` helper.
-- Use `ExperimentConfig.to_json()` / `from_json()` for serialization across Modal boundaries.
-- Do not import `fracture` at module top level in Modal functions -- import inside the function body so Modal can serialize the function before the image is built.
-- Results are JSON. Write them to the Modal Volume at `/results/`.
+- GPU-specific Modal functions must each delegate to `ExperimentRunner.run()`.
+- Modal cloudpickles typed dataclasses natively -- no JSON serialization needed across the boundary. `ExperimentConfig` and `ExperimentResult` transfer directly.
+- Import `fracture` inside `ExperimentRunner.run()`, not at module top level. Modal must serialize the function before the image with `fracture` installed is available.
+- Results are persisted to the Modal Volume at `/results/` via `ExperimentResult.persist()`.
+- Use `FuzzLoop` directly (not `fracture.Campaign`) so `loop.stats` provides finding counts without manual re-counting.

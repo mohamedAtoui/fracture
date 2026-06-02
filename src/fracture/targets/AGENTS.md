@@ -12,7 +12,7 @@
 1. Create a new file named after the engine (e.g. `sglang.py`).
 2. Import the engine's real types at the top of the file -- never use `Any` or `object` for library types.
 3. Subclass `BaseTarget` and implement all abstract methods.
-4. Call `register("engine_name", YourTarget)` at module level.
+4. Call `TargetRegistry.register("engine_name", YourTarget)` at module level.
 5. Type all instance attributes with their actual library types (e.g. `self._scheduler: Scheduler | None = None`).
 
 ## Library Types

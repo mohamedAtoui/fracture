@@ -23,6 +23,7 @@
 ## Style
 
 - **Prefer list comprehensions** over `for` loops with `.append()` when building a list. Use generator expressions for `sum()`, `any()`, `all()`.
+- **No free functions.** All logic must live in classes, dataclasses, or other structured types. No module-level helper functions. If a helper feels necessary, it belongs as a method on the relevant class or as a `@staticmethod`.
 
 ## Imports
 

@@ -116,6 +116,13 @@ class SpeculativeState:
     bonus_tokens: dict[RequestId, int | None] = field(default_factory=dict)
     draft_block_table: BlockTable = field(default_factory=dict)
 
+    @classmethod
+    def ensure(cls, snapshot: Snapshot) -> SpeculativeState:
+        """Return the snapshot's speculative state, creating a default if absent."""
+        if snapshot.speculative is None:
+            snapshot.speculative = cls()
+        return snapshot.speculative
+
 
 @dataclass
 class DistributedState:
@@ -128,6 +135,13 @@ class DistributedState:
     num_ranks: int = 1
     rank_cache_divergence: dict[int, set[BlockId]] = field(default_factory=dict)
     pending_transfers: list[TransferChunk] = field(default_factory=list)
+
+    @classmethod
+    def ensure(cls, snapshot: Snapshot, num_ranks: int = 2) -> DistributedState:
+        """Return the snapshot's distributed state, creating a default if absent."""
+        if snapshot.distributed is None:
+            snapshot.distributed = cls(num_ranks=num_ranks)
+        return snapshot.distributed
 
 
 @dataclass

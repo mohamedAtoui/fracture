@@ -18,12 +18,6 @@ from fracture.snapshot import (
 )
 
 
-def _ensure_distributed(snapshot: Snapshot) -> DistributedState:
-    if snapshot.distributed is None:
-        snapshot.distributed = DistributedState(num_ranks=2)
-    return snapshot.distributed
-
-
 @dataclass
 class RankCacheDivergenceMutator:
     """Add blocks to rank_cache_divergence so ranks have different prefix states.
@@ -37,7 +31,7 @@ class RankCacheDivergenceMutator:
     name: str = "rank_cache_divergence"
 
     def mutate(self, snapshot: Snapshot, rng: Random) -> Snapshot:
-        dist = _ensure_distributed(snapshot)
+        dist = DistributedState.ensure(snapshot)
         all_block_ids = [b.id for b in snapshot.cache.blocks]
         if not all_block_ids:
             return snapshot
@@ -62,7 +56,7 @@ class SharedMemoryRaceMutator:
     name: str = "shared_memory_race"
 
     def mutate(self, snapshot: Snapshot, rng: Random) -> Snapshot:
-        dist = _ensure_distributed(snapshot)
+        dist = DistributedState.ensure(snapshot)
         running = list(snapshot.scheduler.running)
         if not running:
             return snapshot
@@ -94,7 +88,7 @@ class SchedulerHangMutator:
     fill_count: int = 10
 
     def mutate(self, snapshot: Snapshot, rng: Random) -> Snapshot:
-        _ensure_distributed(snapshot)
+        DistributedState.ensure(snapshot)
         for i in range(self.fill_count):
             filler_id = f"hang_filler_{rng.randint(0, 99999):05d}_{i}"
             snapshot.scheduler.requests[filler_id] = RequestState(
@@ -120,7 +114,7 @@ class TransferCorruptionMutator:
     name: str = "transfer_corruption"
 
     def mutate(self, snapshot: Snapshot, rng: Random) -> Snapshot:
-        dist = _ensure_distributed(snapshot)
+        dist = DistributedState.ensure(snapshot)
         if not dist.pending_transfers:
             running = list(snapshot.scheduler.running)
             if not running:
@@ -163,7 +157,7 @@ class ChunkPlanMismatchMutator:
     name: str = "chunk_plan_mismatch"
 
     def mutate(self, snapshot: Snapshot, rng: Random) -> Snapshot:
-        dist = _ensure_distributed(snapshot)
+        dist = DistributedState.ensure(snapshot)
         if not dist.pending_transfers:
             running = list(snapshot.scheduler.running)
             if not running:
@@ -200,7 +194,7 @@ class StagingRingLeakMutator:
     leak_count: int = 5
 
     def mutate(self, snapshot: Snapshot, rng: Random) -> Snapshot:
-        dist = _ensure_distributed(snapshot)
+        dist = DistributedState.ensure(snapshot)
         running = list(snapshot.scheduler.running)
         if not running:
             return snapshot

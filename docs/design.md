@@ -142,7 +142,8 @@ oracle = CompositeOracle([
 ])
 
 # One-line fuzzing
-findings = fracture.fuzz(target, mutator=mutator, oracle=oracle, iterations=1000)
+campaign = fracture.Campaign(target=target, mutator=mutator, oracle=oracle, iterations=1000)
+findings = campaign.run()
 ```
 
 `ComposeMutator` applies mutators in sequence — each one receives the output of the previous.
@@ -176,12 +177,12 @@ Adding support for a new engine requires writing one class that inherits from `B
 ```python
 # fracture/targets/sglang.py
 from fracture.targets.base import BaseTarget
-from fracture.targets import register
-from fracture.types import (
-    Block, CacheState, SchedulerState, Snapshot,
-    StepResult, RequestState, Violation,
+from fracture.targets import TargetRegistry
+from fracture.snapshot import (
+    Block, CacheState, SchedulerState, Snapshot, RequestState,
 )
-from fracture.interfaces import WarmupConfig
+from fracture.oracles.oracle import StepResult, Violation
+from fracture.targets.target import WarmupConfig
 
 class SGLangTarget(BaseTarget):
     def __init__(self, model: str = "default-model", **kwargs):
@@ -223,7 +224,7 @@ class SGLangTarget(BaseTarget):
         ...
 
 # Register so it's discoverable by name
-register("sglang", SGLangTarget)
+TargetRegistry.register("sglang", SGLangTarget)
 ```
 
 All existing mutators, oracles, and the fuzzing loop work immediately.
@@ -292,7 +293,7 @@ fracture.errors.InvalidSnapshotError: Snapshot has 1 structural issue(s):
 
 fracture.errors.NoTargetFoundError: No target registered with name 'sglan'.
   Available targets: 'vllm'
-  Register a custom target with fracture.targets.register().
+  Register a custom target with fracture.targets.TargetRegistry.register().
 ```
 
 ## Progressive Disclosure API
@@ -301,15 +302,14 @@ The public API is designed with four levels of control:
 
 ```python
 # Level 1: One line
-findings = fracture.fuzz(VLLMTarget(model="..."))
+campaign = fracture.Campaign(target=VLLMTarget(model="..."))
+findings = campaign.run()
 
-# Level 2: Pick strategies by name
-findings = fracture.fuzz(target, mutators=["block_table", "prefix_cache"], iterations=500)
-
-# Level 3: Compose objects
+# Level 2: Compose objects
 from fracture.mutators import BlockSwapMutator, ComposeMutator
 mutator = ComposeMutator([BlockSwapMutator()])
-findings = fracture.fuzz(target, mutator=mutator)
+campaign = fracture.Campaign(target=target, mutator=mutator)
+findings = campaign.run()
 
 # Level 4: Custom everything
 class MyMutator:

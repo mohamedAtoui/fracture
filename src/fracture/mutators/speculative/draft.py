@@ -13,12 +13,6 @@ from random import Random
 from fracture.snapshot import Snapshot, SpeculativeState
 
 
-def _ensure_speculative(snapshot: Snapshot) -> SpeculativeState:
-    if snapshot.speculative is None:
-        snapshot.speculative = SpeculativeState()
-    return snapshot.speculative
-
-
 @dataclass
 class BonusTokenMismatchMutator:
     """Set bonus_token different from what the KV cache stores.
@@ -31,7 +25,7 @@ class BonusTokenMismatchMutator:
     name: str = "bonus_token_mismatch"
 
     def mutate(self, snapshot: Snapshot, rng: Random) -> Snapshot:
-        spec = _ensure_speculative(snapshot)
+        spec = SpeculativeState.ensure(snapshot)
         candidates = list(snapshot.scheduler.running)
         if not candidates:
             return snapshot
@@ -53,7 +47,7 @@ class PositionDesyncMutator:
     max_shift: int = 5
 
     def mutate(self, snapshot: Snapshot, rng: Random) -> Snapshot:
-        _ensure_speculative(snapshot)
+        SpeculativeState.ensure(snapshot)
         candidates = [
             req
             for req in snapshot.scheduler.requests.values()
@@ -79,7 +73,7 @@ class RaggedAcceptanceMutator:
     name: str = "ragged_acceptance"
 
     def mutate(self, snapshot: Snapshot, rng: Random) -> Snapshot:
-        spec = _ensure_speculative(snapshot)
+        spec = SpeculativeState.ensure(snapshot)
         running = list(snapshot.scheduler.running)
         if len(running) < 2:
             return snapshot
@@ -104,7 +98,7 @@ class DraftCacheDivergenceMutator:
     name: str = "draft_cache_divergence"
 
     def mutate(self, snapshot: Snapshot, rng: Random) -> Snapshot:
-        spec = _ensure_speculative(snapshot)
+        spec = SpeculativeState.ensure(snapshot)
         candidates = [
             (rid, blocks) for rid, blocks in snapshot.cache.block_table.items() if blocks
         ]
@@ -133,7 +127,7 @@ class QuantNoiseAcceptanceMutator:
     max_extra: int = 3
 
     def mutate(self, snapshot: Snapshot, rng: Random) -> Snapshot:
-        spec = _ensure_speculative(snapshot)
+        spec = SpeculativeState.ensure(snapshot)
         running = list(snapshot.scheduler.running)
         if not running:
             return snapshot

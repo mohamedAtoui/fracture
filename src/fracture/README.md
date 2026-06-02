@@ -6,7 +6,7 @@ Core package for internal state snapshot fuzzing of LLM inference engines.
 
 ```
 fracture/
-  __init__.py       # Public API and fuzz() entry point
+  __init__.py       # Public API and Campaign entry point
   snapshot.py       # Shared data model (Block, CacheState, Snapshot, etc.)
   loop.py           # FuzzLoop: snapshot -> mutate -> restore -> step -> check
   mutators/         # Snapshot mutation strategies (cache, scheduler, speculative, distributed)
@@ -16,6 +16,6 @@ fracture/
 
 ## Key Entry Points
 
-- `fracture.fuzz(target, ...)` -- run a fuzzing campaign with defaults
+- `fracture.Campaign(target=...).run()` -- run a fuzzing campaign with defaults
 - `FuzzLoop(target, mutator, oracle, config)` -- full control over the loop
 - `Snapshot` -- the engine-agnostic state model everything operates on

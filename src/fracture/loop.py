@@ -2,17 +2,18 @@
 
 from __future__ import annotations
 
-import contextlib
 import copy
+import logging
 import time
-import uuid
 from collections.abc import Iterator
 from dataclasses import dataclass
 from random import Random
 
 from fracture.mutators.mutator import Mutator
-from fracture.oracles.oracle import Finding, FindingKind, Oracle, StepResult
+from fracture.oracles.oracle import Finding, FindingId, FindingKind, Oracle, StepResult
 from fracture.targets.target import Target
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass
@@ -53,14 +54,6 @@ class CampaignStats:
         )
 
 
-def _make_finding_id() -> str:
-    return uuid.uuid4().hex[:12]
-
-
-def _deduplicate_key(finding: Finding) -> str:
-    return f"{finding.kind.name}:{finding.mutator_name}:{finding.summary}"
-
-
 class FuzzLoop:
     """The core fuzzing loop.
 
@@ -96,18 +89,6 @@ class FuzzLoop:
         baseline = self._target.snapshot()
         start = time.monotonic()
 
-        # Capture baseline output for output divergence comparison.
-        # Step from a clean baseline and record the output tokens so that
-        # OutputDivergenceOracle can detect mutations that alter output.
-        try:
-            self._target.restore(copy.deepcopy(baseline))
-            baseline_result = self._target.step()
-            if baseline_result.output_tokens is not None:
-                baseline.engine_specific["baseline_output"] = baseline_result.output_tokens
-            self._target.restore(baseline)
-        except Exception:
-            pass
-
         for i in range(self._config.iterations):
             self._stats.iterations = i + 1
 
@@ -130,17 +111,23 @@ class FuzzLoop:
             # actual state after processing the corrupted input -- not the
             # mutation we injected, which would be tautological.
             if not result.crashed:
-                with contextlib.suppress(Exception):
+                try:
                     result.snapshot_after = self._target.snapshot()
+                except Exception:
+                    logger.warning(
+                        "Failed to capture post-step snapshot at iteration %d",
+                        i,
+                        exc_info=True,
+                    )
 
             engine_violations = self._target.check_invariants()
             result.violations.extend(engine_violations)
 
             finding = self._oracle.check(mutated, result)
             if finding is not None:
-                finding.id = _make_finding_id()
+                finding.id = FindingId.generate().value
                 finding.mutator_name = self._mutator.name
-                key = _deduplicate_key(finding)
+                key = FindingId.deduplicate_key(finding)
                 if key not in self._seen:
                     self._seen.add(key)
                     self._update_stats(finding)
@@ -152,6 +139,11 @@ class FuzzLoop:
             try:
                 self._target.restore(baseline)
             except Exception:
+                logger.warning(
+                    "Baseline restore failed at iteration %d, re-baselining",
+                    i,
+                    exc_info=True,
+                )
                 baseline = self._target.snapshot()
 
         self._stats.elapsed_ms = (time.monotonic() - start) * 1000

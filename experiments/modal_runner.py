@@ -88,178 +88,180 @@ class ExperimentResult:
     findings: list[FindingSummary] = field(default_factory=list)
     error: str | None = None
 
+    def persist(self) -> None:
+        """Write this result to the Modal volume from inside a container."""
+        import os
+
+        safe_model = self.config.model.replace("/", "_")
+        fname = f"result_{self.config.gpu}_{safe_model}.json"
+        path = os.path.join(VOLUME_MOUNT, fname)
+        with open(path, "w") as f:
+            json.dump(asdict(self), f, indent=2)
+
 
 # ---------------------------------------------------------------------------
 # Core experiment logic (runs inside Modal containers)
 # ---------------------------------------------------------------------------
 
 
-def _persist_result(result: ExperimentResult) -> None:
-    """Write a single experiment result to the Modal volume from inside a container."""
-    import os
+@dataclass
+class ExperimentRunner:
+    """Runs a single fuzzing campaign inside a GPU container."""
 
-    safe_model = result.config.model.replace("/", "_")
-    fname = f"result_{result.config.gpu}_{safe_model}.json"
-    path = os.path.join(VOLUME_MOUNT, fname)
-    with open(path, "w") as f:
-        json.dump(asdict(result), f, indent=2)
+    config: ExperimentConfig
 
+    def run(self) -> ExperimentResult:
+        """Execute the campaign and return the result."""
+        from fracture.loop import FuzzConfig, FuzzLoop
+        from fracture.mutators import (
+            BlockBoundaryCorruptMutator,
+            BlockCorruptMutator,
+            BlockSwapMutator,
+            BlockTableAliasMutator,
+            BlockTableTruncationMutator,
+            ComposeMutator,
+            CowViolationMutator,
+            CrossContaminationMutator,
+            DoubleAllocMutator,
+            IntraStepReuseMutator,
+            PartialPrefixEvictMutator,
+            PhantomPrefixMutator,
+            PoolExhaustionMutator,
+            PrefixCorruptMutator,
+            PrefixEvictMutator,
+            PrefixNamespaceCollisionMutator,
+            RefCountLeakMutator,
+            RefCountUnderflowMutator,
+            SchedulerReorderMutator,
+            StaleBlockMutator,
+            UnboundedPrefixGrowthMutator,
+        )
+        from fracture.mutators.scheduler import (
+            ChunkBoundaryShiftMutator,
+            CompletionWithoutCleanupMutator,
+            DuplicateRequestMutator,
+            PreemptionAccountingMutator,
+            PriorityInversionMutator,
+            RunningExceedsCapacityMutator,
+            StatusMismatchMutator,
+            TokenCountCorruptionMutator,
+        )
+        from fracture.oracles import (
+            AccountingOracle,
+            CompositeOracle,
+            CrashOracle,
+            InvariantOracle,
+            MemoryLeakOracle,
+            OutputDivergenceOracle,
+        )
+        from fracture.targets.target import WarmupConfig
+        from fracture.targets.vllm import VLLMTarget
 
-def _run_experiment(config: ExperimentConfig) -> ExperimentResult:
-    """Execute a single fuzzing campaign. Called inside a GPU container."""
-    import fracture
-    from fracture.mutators import (
-        BlockBoundaryCorruptMutator,
-        BlockCorruptMutator,
-        BlockSwapMutator,
-        BlockTableAliasMutator,
-        BlockTableTruncationMutator,
-        ComposeMutator,
-        CowViolationMutator,
-        CrossContaminationMutator,
-        DoubleAllocMutator,
-        IntraStepReuseMutator,
-        PartialPrefixEvictMutator,
-        PhantomPrefixMutator,
-        PoolExhaustionMutator,
-        PrefixCorruptMutator,
-        PrefixEvictMutator,
-        PrefixNamespaceCollisionMutator,
-        RefCountLeakMutator,
-        RefCountUnderflowMutator,
-        SchedulerReorderMutator,
-        StaleBlockMutator,
-        UnboundedPrefixGrowthMutator,
-    )
-    from fracture.mutators.scheduler import (
-        ChunkBoundaryShiftMutator,
-        CompletionWithoutCleanupMutator,
-        DuplicateRequestMutator,
-        PreemptionAccountingMutator,
-        PriorityInversionMutator,
-        RunningExceedsCapacityMutator,
-        StatusMismatchMutator,
-        TokenCountCorruptionMutator,
-    )
-    from fracture.oracles import (
-        AccountingOracle,
-        CompositeOracle,
-        CrashOracle,
-        InvariantOracle,
-        MemoryLeakOracle,
-        OutputDivergenceOracle,
-    )
-    from fracture.oracles.oracle import FindingKind
-    from fracture.targets.vllm import VLLMTarget
+        start = time.monotonic()
+        config = self.config
 
-    start = time.monotonic()
-
-    mutator = ComposeMutator(
-        [
-            # Cache: block table
-            BlockSwapMutator(),
-            BlockCorruptMutator(),
-            BlockBoundaryCorruptMutator(),
-            BlockTableAliasMutator(),
-            BlockTableTruncationMutator(),
-            CrossContaminationMutator(),
-            StaleBlockMutator(),
-            # Cache: block lifecycle
-            CowViolationMutator(),
-            DoubleAllocMutator(),
-            IntraStepReuseMutator(),
-            RefCountLeakMutator(),
-            RefCountUnderflowMutator(),
-            PoolExhaustionMutator(),
-            # Cache: prefix cache
-            PrefixCorruptMutator(),
-            PrefixEvictMutator(),
-            PartialPrefixEvictMutator(),
-            PhantomPrefixMutator(),
-            PrefixNamespaceCollisionMutator(),
-            UnboundedPrefixGrowthMutator(),
-            # Scheduler
-            SchedulerReorderMutator(),
-            ChunkBoundaryShiftMutator(),
-            CompletionWithoutCleanupMutator(),
-            DuplicateRequestMutator(),
-            PreemptionAccountingMutator(),
-            PriorityInversionMutator(),
-            RunningExceedsCapacityMutator(),
-            StatusMismatchMutator(),
-            TokenCountCorruptionMutator(),
-        ]
-    )
-
-    oracle = CompositeOracle(
-        [
-            CrashOracle(),
-            InvariantOracle(),
-            OutputDivergenceOracle(),
-            AccountingOracle(),
-            MemoryLeakOracle(),
-        ]
-    )
-
-    try:
-        target = VLLMTarget(
-            model=config.model,
-            tensor_parallel_size=config.tensor_parallel_size,
-            gpu_memory_utilization=config.gpu_memory_utilization,
-            enforce_eager=config.enforce_eager,
-            max_model_len=config.max_model_len,
-            seed=config.seed,
+        mutator = ComposeMutator(
+            [
+                # Cache: block table
+                BlockSwapMutator(),
+                BlockCorruptMutator(),
+                BlockBoundaryCorruptMutator(),
+                BlockTableAliasMutator(),
+                BlockTableTruncationMutator(),
+                CrossContaminationMutator(),
+                StaleBlockMutator(),
+                # Cache: block lifecycle
+                CowViolationMutator(),
+                DoubleAllocMutator(),
+                IntraStepReuseMutator(),
+                RefCountLeakMutator(),
+                RefCountUnderflowMutator(),
+                PoolExhaustionMutator(),
+                # Cache: prefix cache
+                PrefixCorruptMutator(),
+                PrefixEvictMutator(),
+                PartialPrefixEvictMutator(),
+                PhantomPrefixMutator(),
+                PrefixNamespaceCollisionMutator(),
+                UnboundedPrefixGrowthMutator(),
+                # Scheduler
+                SchedulerReorderMutator(),
+                ChunkBoundaryShiftMutator(),
+                CompletionWithoutCleanupMutator(),
+                DuplicateRequestMutator(),
+                PreemptionAccountingMutator(),
+                PriorityInversionMutator(),
+                RunningExceedsCapacityMutator(),
+                StatusMismatchMutator(),
+                TokenCountCorruptionMutator(),
+            ]
         )
 
-        findings = fracture.fuzz(
-            target,
-            mutator=mutator,
-            oracle=oracle,
-            iterations=config.iterations,
-            seed=config.seed,
-            warmup_requests=config.warmup_requests,
+        oracle = CompositeOracle(
+            [
+                CrashOracle(),
+                InvariantOracle(),
+                OutputDivergenceOracle(),
+                AccountingOracle(),
+                MemoryLeakOracle(),
+            ]
         )
 
-        elapsed = time.monotonic() - start
-        summaries = [
-            FindingSummary(
-                kind=f.kind.name,
-                severity=f.severity.name,
-                summary=f.summary,
-                oracle=f.oracle_name,
-                mutator=f.mutator_name,
+        try:
+            target = VLLMTarget(
+                model=config.model,
+                tensor_parallel_size=config.tensor_parallel_size,
+                gpu_memory_utilization=config.gpu_memory_utilization,
+                enforce_eager=config.enforce_eager,
+                max_model_len=config.max_model_len,
+                seed=config.seed,
             )
-            for f in findings
-        ]
 
-        result = ExperimentResult(
-            config=config,
-            iterations=config.iterations,
-            findings_count=len(findings),
-            crashes=sum(1 for f in findings if f.kind is FindingKind.CRASH),
-            invariant_violations=sum(
-                1 for f in findings if f.kind is FindingKind.INVARIANT_VIOLATION
-            ),
-            output_divergences=sum(1 for f in findings if f.kind is FindingKind.OUTPUT_DIVERGENCE),
-            accounting_mismatches=sum(
-                1 for f in findings if f.kind is FindingKind.ACCOUNTING_MISMATCH
-            ),
-            memory_leaks=sum(1 for f in findings if f.kind is FindingKind.MEMORY_LEAK),
-            elapsed_s=elapsed,
-            findings=summaries,
-        )
-    except Exception as exc:
-        elapsed = time.monotonic() - start
-        tb = traceback.format_exc()
-        result = ExperimentResult(
-            config=config,
-            elapsed_s=elapsed,
-            error=f"{type(exc).__name__}: {exc}\n{tb}",
-        )
+            target.warmup(WarmupConfig(num_requests=config.warmup_requests))
 
-    # Persist result inside the container so it survives local client death
-    _persist_result(result)
-    return result
+            fuzz_config = FuzzConfig(
+                iterations=config.iterations,
+                seed=config.seed,
+            )
+            loop = FuzzLoop(target, mutator, oracle, fuzz_config)
+            findings = loop.run()
+            stats = loop.stats
+            elapsed = time.monotonic() - start
+
+            summaries = [
+                FindingSummary(
+                    kind=f.kind.name,
+                    severity=f.severity.name,
+                    summary=f.summary,
+                    oracle=f.oracle_name,
+                    mutator=f.mutator_name,
+                )
+                for f in findings
+            ]
+
+            result = ExperimentResult(
+                config=config,
+                iterations=stats.iterations,
+                findings_count=stats.findings,
+                crashes=stats.crashes,
+                invariant_violations=stats.invariant_violations,
+                output_divergences=stats.output_divergences,
+                accounting_mismatches=stats.accounting_mismatches,
+                memory_leaks=stats.memory_leaks,
+                elapsed_s=elapsed,
+                findings=summaries,
+            )
+        except Exception as exc:
+            elapsed = time.monotonic() - start
+            tb = traceback.format_exc()
+            result = ExperimentResult(
+                config=config,
+                elapsed_s=elapsed,
+                error=f"{type(exc).__name__}: {exc}\n{tb}",
+            )
+
+        result.persist()
+        return result
 
 
 # ---------------------------------------------------------------------------
@@ -337,45 +339,45 @@ ALL_MODELS: list[str] = sorted({model for models in GPU_MODEL_MATRIX.values() fo
 # Per-GPU Modal functions (global scope, no serialized=True needed)
 #
 # Modal requires ``gpu`` at decoration time and functions in global scope.
-# One function per GPU type; each delegates to ``_run_experiment``.
+# One function per GPU type; each delegates to ``ExperimentRunner.run()``.
 # ---------------------------------------------------------------------------
 
 
 @app.function(gpu="T4", timeout=3600, volumes={VOLUME_MOUNT: volume}, single_use_containers=True)
 def run_on_t4(config: ExperimentConfig) -> ExperimentResult:
-    return _run_experiment(config)
+    return ExperimentRunner(config).run()
 
 
 @app.function(gpu="L4", timeout=3600, volumes={VOLUME_MOUNT: volume}, single_use_containers=True)
 def run_on_l4(config: ExperimentConfig) -> ExperimentResult:
-    return _run_experiment(config)
+    return ExperimentRunner(config).run()
 
 
 @app.function(gpu="A10G", timeout=3600, volumes={VOLUME_MOUNT: volume}, single_use_containers=True)
 def run_on_a10g(config: ExperimentConfig) -> ExperimentResult:
-    return _run_experiment(config)
+    return ExperimentRunner(config).run()
 
 
 @app.function(gpu="L40S", timeout=3600, volumes={VOLUME_MOUNT: volume}, single_use_containers=True)
 def run_on_l40s(config: ExperimentConfig) -> ExperimentResult:
-    return _run_experiment(config)
+    return ExperimentRunner(config).run()
 
 
 @app.function(
     gpu="A100-80GB", timeout=3600, volumes={VOLUME_MOUNT: volume}, single_use_containers=True
 )
 def run_on_a100_80gb(config: ExperimentConfig) -> ExperimentResult:
-    return _run_experiment(config)
+    return ExperimentRunner(config).run()
 
 
 @app.function(gpu="H100", timeout=3600, volumes={VOLUME_MOUNT: volume}, single_use_containers=True)
 def run_on_h100(config: ExperimentConfig) -> ExperimentResult:
-    return _run_experiment(config)
+    return ExperimentRunner(config).run()
 
 
 @app.function(gpu="H200", timeout=3600, volumes={VOLUME_MOUNT: volume}, single_use_containers=True)
 def run_on_h200(config: ExperimentConfig) -> ExperimentResult:
-    return _run_experiment(config)
+    return ExperimentRunner(config).run()
 
 
 GPU_FUNCTIONS: dict[str, modal.Function] = {
@@ -393,98 +395,106 @@ GPU_FUNCTIONS: dict[str, modal.Function] = {
 # Local entrypoint
 # ---------------------------------------------------------------------------
 
-
 # Priority order: collect biggest GPUs first (they take longest to load)
 _GPU_COLLECT_ORDER: list[str] = ["H200", "H100", "A100-80GB", "L40S", "A10G", "L4", "T4"]
 
 
-def _build_matrix() -> list[ExperimentConfig]:
-    """Build the experiment matrix from the GPU → model mapping.
+@dataclass
+class MatrixRunner:
+    """Orchestrates the full experiment matrix from the local machine."""
 
-    Orders experiments so the slowest GPU tiers come first, allowing
-    their results to be collected earlier.
-    """
-    return [
-        ExperimentConfig(model=model, gpu=gpu)
-        for gpu in _GPU_COLLECT_ORDER
-        if gpu in GPU_MODEL_MATRIX
-        for model in GPU_MODEL_MATRIX[gpu]
-    ]
+    matrix: list[ExperimentConfig]
+
+    @staticmethod
+    def build_matrix() -> list[ExperimentConfig]:
+        """Build the experiment matrix from the GPU → model mapping.
+
+        Orders experiments so the slowest GPU tiers come first, allowing
+        their results to be collected earlier.
+        """
+        return [
+            ExperimentConfig(model=model, gpu=gpu)
+            for gpu in _GPU_COLLECT_ORDER
+            if gpu in GPU_MODEL_MATRIX
+            for model in GPU_MODEL_MATRIX[gpu]
+        ]
+
+    def run_all(self) -> list[ExperimentResult]:
+        """Fan out all experiments and collect results."""
+        total_models = len(ALL_MODELS)
+        total_gpus = len(ALL_GPUS)
+        print(
+            f"Running {len(self.matrix)} experiments "
+            f"({total_models} models across {total_gpus} GPU tiers)"
+        )
+        print("=" * 72)
+
+        handles = [(config, GPU_FUNCTIONS[config.gpu].spawn(config)) for config in self.matrix]
+
+        results: list[ExperimentResult] = []
+        for i, (config, handle) in enumerate(handles):
+            tag = f"[{config.gpu}] {config.model}"
+            try:
+                result: ExperimentResult = handle.get()
+                if result.error:
+                    print(f"  FAIL  {tag}: {result.error}")
+                else:
+                    print(
+                        f"  OK    {tag}: {result.findings_count} findings "
+                        f"in {result.elapsed_s:.1f}s"
+                    )
+                results.append(result)
+            except Exception as exc:
+                print(f"  ERROR {tag}: {exc}")
+                results.append(ExperimentResult(config=config, error=str(exc)))
+
+            self.write_summary(results)
+            print(f"  [{i + 1}/{len(handles)}] summary saved")
+
+        self.print_summary(results)
+        return results
+
+    @staticmethod
+    def write_summary(results: list[ExperimentResult]) -> None:
+        """Serialize results to JSON and upload to the Modal volume."""
+        summary = {
+            "timestamp": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+            "matrix": {
+                "gpus": ALL_GPUS,
+                "models": ALL_MODELS,
+                "gpu_model_mapping": GPU_MODEL_MATRIX,
+            },
+            "results": [asdict(r) for r in results],
+        }
+        summary_name = f"summary_{int(time.time())}.json"
+        summary_bytes = json.dumps(summary, indent=2).encode()
+        with volume.batch_upload(force=True) as batch:
+            batch.put_file(io.BytesIO(summary_bytes), f"/{summary_name}")
+        print("=" * 72)
+        print(f"Summary written to volume: {summary_name}")
+
+    @staticmethod
+    def print_summary(results: list[ExperimentResult]) -> None:
+        """Print aggregated summary to stdout."""
+        total = len(results)
+        ok = sum(1 for r in results if not r.error)
+        total_findings = sum(r.findings_count for r in results)
+        total_crashes = sum(r.crashes for r in results)
+        total_invariant = sum(r.invariant_violations for r in results)
+        total_divergences = sum(r.output_divergences for r in results)
+        total_accounting = sum(r.accounting_mismatches for r in results)
+        total_leaks = sum(r.memory_leaks for r in results)
+        print(f"\n{ok}/{total} experiments succeeded, {total_findings} total findings")
+        print(
+            f"  CRASH: {total_crashes} | INVARIANT: {total_invariant} | "
+            f"OUTPUT_DIVERGENCE: {total_divergences} | ACCOUNTING: {total_accounting} | "
+            f"MEMORY_LEAK: {total_leaks}"
+        )
 
 
 @app.local_entrypoint()
 def main() -> None:
     """Run all experiments in the matrix and print a summary."""
-    matrix = _build_matrix()
-    total_models = len(ALL_MODELS)
-    total_gpus = len(ALL_GPUS)
-    print(
-        f"Running {len(matrix)} experiments ({total_models} models across {total_gpus} GPU tiers)"
-    )
-    print("=" * 72)
-
-    # Fan out all experiments via .spawn() -- each gets a fresh container
-    # (single_use_containers=True prevents GPU memory leaking across runs)
-    handles = [(config, GPU_FUNCTIONS[config.gpu].spawn(config)) for config in matrix]
-
-    # Collect typed results; write partial summary periodically for resilience
-    results: list[ExperimentResult] = []
-    for i, (config, handle) in enumerate(handles):
-        tag = f"[{config.gpu}] {config.model}"
-        try:
-            result: ExperimentResult = handle.get()
-            if result.error:
-                print(f"  FAIL  {tag}: {result.error}")
-            else:
-                print(
-                    f"  OK    {tag}: {result.findings_count} findings in {result.elapsed_s:.1f}s"
-                )
-            results.append(result)
-        except Exception as exc:
-            print(f"  ERROR {tag}: {exc}")
-            results.append(ExperimentResult(config=config, error=str(exc)))
-
-        # Write incremental summary after every experiment for resilience
-        _write_summary(results)
-        print(f"  [{i + 1}/{len(handles)}] summary saved")
-
-    _print_summary(results)
-
-
-def _print_summary(results: list[ExperimentResult]) -> None:
-    """Print aggregated summary and upload results to the Modal volume."""
-    _write_summary(results)
-
-    total = len(results)
-    ok = sum(1 for r in results if not r.error)
-    total_findings = sum(r.findings_count for r in results)
-    total_crashes = sum(r.crashes for r in results)
-    total_invariant = sum(r.invariant_violations for r in results)
-    total_divergences = sum(r.output_divergences for r in results)
-    total_accounting = sum(r.accounting_mismatches for r in results)
-    total_leaks = sum(r.memory_leaks for r in results)
-    print(f"\n{ok}/{total} experiments succeeded, {total_findings} total findings")
-    print(
-        f"  CRASH: {total_crashes} | INVARIANT: {total_invariant} | "
-        f"OUTPUT_DIVERGENCE: {total_divergences} | ACCOUNTING: {total_accounting} | "
-        f"MEMORY_LEAK: {total_leaks}"
-    )
-
-
-def _write_summary(results: list[ExperimentResult]) -> None:
-    """Serialize results to JSON and upload to the Modal volume."""
-    summary = {
-        "timestamp": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
-        "matrix": {
-            "gpus": ALL_GPUS,
-            "models": ALL_MODELS,
-            "gpu_model_mapping": GPU_MODEL_MATRIX,
-        },
-        "results": [asdict(r) for r in results],
-    }
-    summary_name = f"summary_{int(time.time())}.json"
-    summary_bytes = json.dumps(summary, indent=2).encode()
-    with volume.batch_upload(force=True) as batch:
-        batch.put_file(io.BytesIO(summary_bytes), f"/{summary_name}")
-    print("=" * 72)
-    print(f"Summary written to volume: {summary_name}")
+    matrix = MatrixRunner.build_matrix()
+    runner = MatrixRunner(matrix=matrix)
+    runner.run_all()

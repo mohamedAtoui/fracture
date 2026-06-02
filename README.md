@@ -23,7 +23,8 @@ import fracture
 from fracture.targets.vllm import VLLMTarget
 
 # One line — good defaults, finds bugs immediately
-findings = fracture.fuzz(VLLMTarget(model="Qwen/Qwen2.5-0.5B-Instruct"))
+campaign = fracture.Campaign(target=VLLMTarget(model="Qwen/Qwen2.5-0.5B-Instruct"))
+findings = campaign.run()
 ```
 
 Need more control? Compose mutators and oracles:
@@ -34,8 +35,8 @@ from fracture.oracles import CrashOracle, InvariantOracle, CompositeOracle
 
 target = VLLMTarget(model="Qwen/Qwen2.5-0.5B-Instruct")
 
-findings = fracture.fuzz(
-    target,
+campaign = fracture.Campaign(
+    target=target,
     mutator=ComposeMutator([
         BlockSwapMutator(),
         PrefixCorruptMutator(corruption_rate=0.1),
@@ -46,6 +47,7 @@ findings = fracture.fuzz(
     ]),
     iterations=1000,
 )
+findings = campaign.run()
 
 for finding in findings:
     print(finding)
@@ -54,8 +56,8 @@ for finding in findings:
 Want to write your own mutator? Implement the protocol:
 
 ```python
-from fracture.interfaces import Mutator
-from fracture.types import Snapshot
+from fracture.mutators.mutator import Mutator
+from fracture.snapshot import Snapshot
 
 class MyMutator:
     name = "my_custom_mutator"

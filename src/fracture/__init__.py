@@ -8,7 +8,8 @@ Quick start::
     import fracture
     from fracture.targets.vllm import VLLMTarget
 
-    findings = fracture.fuzz(VLLMTarget(model="Qwen/Qwen2.5-0.5B-Instruct"))
+    campaign = fracture.Campaign(target=VLLMTarget(model="Qwen/Qwen2.5-0.5B-Instruct"))
+    findings = campaign.run()
 
 Full control::
 
@@ -16,21 +17,27 @@ Full control::
     from fracture.oracles import CrashOracle, InvariantOracle, CompositeOracle
 
     target = VLLMTarget(model="Qwen/Qwen2.5-0.5B-Instruct")
-    findings = fracture.fuzz(
-        target,
+    campaign = fracture.Campaign(
+        target=target,
         mutator=ComposeMutator([BlockSwapMutator()]),
         oracle=CompositeOracle([CrashOracle(), InvariantOracle()]),
         iterations=1000,
     )
+    findings = campaign.run()
 """
 
 from __future__ import annotations
 
+from dataclasses import dataclass
+
 from fracture.loop import CampaignStats, FuzzConfig, FuzzLoop
+from fracture.mutators import MutatorFactory
 from fracture.mutators.mutator import ComposeMutator, Mutator
+from fracture.oracles import OracleFactory
 from fracture.oracles.oracle import (
     CompositeOracle,
     Finding,
+    FindingId,
     FindingKind,
     Oracle,
     Severity,
@@ -54,16 +61,20 @@ __version__ = "0.1.0"
 __all__ = [
     "Block",
     "CacheState",
+    "Campaign",
     "CampaignStats",
     "ComposeMutator",
     "CompositeOracle",
     "DistributedState",
     "Finding",
+    "FindingId",
     "FindingKind",
     "FuzzConfig",
     "FuzzLoop",
     "Mutator",
+    "MutatorFactory",
     "Oracle",
+    "OracleFactory",
     "RequestState",
     "SchedulerState",
     "Severity",
@@ -75,68 +86,51 @@ __all__ = [
     "Violation",
     "WarmupConfig",
     "__version__",
-    "fuzz",
 ]
 
 
-def fuzz(
-    target: Target,
-    *,
-    mutator: Mutator | None = None,
-    oracle: Oracle | None = None,
-    iterations: int = 100,
-    seed: int = 42,
-    warmup: bool = True,
-    warmup_requests: int = 50,
-    stop_on_first: bool = False,
-) -> list[Finding]:
-    """Run a fuzzing campaign against an inference engine target.
+@dataclass
+class Campaign:
+    """A configured fuzzing campaign ready to execute.
 
     This is the primary entry point for Fracture. It handles warmup,
     default mutator/oracle selection, and campaign execution.
-
-    Args:
-        target: The inference engine adapter to fuzz.
-        mutator: Mutation strategy. Defaults to a standard set of mutators.
-        oracle: Bug detection strategy. Defaults to crash + invariant checking.
-        iterations: Number of mutate-step-check cycles to run.
-        seed: Random seed for reproducible campaigns.
-        warmup: Whether to warm up the target with synthetic requests first.
-        warmup_requests: Number of warmup requests to send.
-        stop_on_first: Stop the campaign after the first finding.
-
-    Returns:
-        List of ``Finding`` objects describing discovered bugs.
 
     Example::
 
         import fracture
         from fracture.targets.vllm import VLLMTarget
 
-        findings = fracture.fuzz(
-            VLLMTarget(model="Qwen/Qwen2.5-0.5B-Instruct"),
+        campaign = fracture.Campaign(
+            target=VLLMTarget(model="Qwen/Qwen2.5-0.5B-Instruct"),
             iterations=500,
         )
+        findings = campaign.run()
         for f in findings:
             print(f)
     """
-    if warmup:
-        target.warmup(WarmupConfig(num_requests=warmup_requests))
 
-    if mutator is None:
-        from fracture.mutators import default_mutator
+    target: Target
+    mutator: Mutator | None = None
+    oracle: Oracle | None = None
+    iterations: int = 100
+    seed: int = 42
+    warmup: bool = True
+    warmup_requests: int = 50
+    stop_on_first: bool = False
 
-        mutator = default_mutator()
+    def run(self) -> list[Finding]:
+        """Execute the campaign and return all findings."""
+        if self.warmup:
+            self.target.warmup(WarmupConfig(num_requests=self.warmup_requests))
 
-    if oracle is None:
-        from fracture.oracles import default_oracle
+        mutator = self.mutator or MutatorFactory.default()
+        oracle = self.oracle or OracleFactory.default()
 
-        oracle = default_oracle()
-
-    config = FuzzConfig(
-        iterations=iterations,
-        seed=seed,
-        stop_on_first=stop_on_first,
-    )
-    loop = FuzzLoop(target, mutator, oracle, config)
-    return loop.run()
+        config = FuzzConfig(
+            iterations=self.iterations,
+            seed=self.seed,
+            stop_on_first=self.stop_on_first,
+        )
+        loop = FuzzLoop(self.target, mutator, oracle, config)
+        return loop.run()
