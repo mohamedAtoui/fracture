@@ -469,9 +469,10 @@ class VLLMTarget(BaseTarget):
             )
             self._canary_requests.append(req)
 
-            # First 3 go to running (partially processed), rest to waiting.
+            # First 3 go to running (fully prefilled), rest to waiting.
             if idx < 3:
                 req.status = RequestStatus.RUNNING
+                req.num_computed_tokens = len(prompt_ids)
                 state.scheduler.running.append(req)
 
                 # Allocate blocks for running canaries.
