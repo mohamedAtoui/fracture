@@ -127,7 +127,7 @@ class FuzzLoop:
 
             stop = False
             for oracle in self._oracles:
-                finding = oracle.check(mutated, result)
+                finding = oracle.check(baseline, result)
                 if finding is not None:
                     finding.id = FindingId.generate().value
                     finding.mutator_name = self._mutator.name

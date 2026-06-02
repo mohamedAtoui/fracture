@@ -135,9 +135,14 @@ class AccountingOracle:
         snapshot.  If ``num_cached_tokens`` or ``num_preemptions`` changed
         and the engine preserved the corruption, it indicates the engine
         has no self-correction for accounting fields.
+
+        Checks all requests present in both snapshots (running and
+        waiting), because corrupted running requests may be preempted
+        to waiting during ``schedule()``.
         """
         violations: list[Violation] = []
-        for rid in post_step.scheduler.running:
+        post_all_rids = set(post_step.scheduler.running) | set(post_step.scheduler.waiting)
+        for rid in post_all_rids:
             post_req = post_step.scheduler.requests.get(rid)
             clean_req = clean.scheduler.requests.get(rid)
             if post_req is None or clean_req is None:
