@@ -17,7 +17,12 @@ classifiers = [
     "Topic :: Scientific/Engineering :: Artificial Intelligence",
     "Typing :: Typed",
 ]
-dependencies = ["vllm==0.21.0", "sglang>=0.5.0"]
+dependencies = []
+
+[project.optional-dependencies]
+vllm = ["vllm==0.21.0"]
+sglang = ["sglang>=0.5.0"]
+all = ["vllm==0.21.0", "sglang>=0.5.0"]
 
 [project.urls]
 Repository = "https://github.com/botirk38/fracture"
@@ -49,6 +54,7 @@ python-version = "3.11"
 
 [tool.ty.src]
 include = ["src/**/*.py"]
+exclude = ["src/fracture/targets/vllm.py", "src/fracture/targets/sglang.py"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

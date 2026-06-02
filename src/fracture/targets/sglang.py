@@ -348,9 +348,7 @@ class SGLangTarget(BaseTarget):
 
     # -- Restore helpers --
 
-    def _restore_token_pool(
-        self, state: _EngineState, block_table: dict[str, list[int]]
-    ) -> None:
+    def _restore_token_pool(self, state: _EngineState, block_table: dict[str, list[int]]) -> None:
         """Restore request-to-token mappings in ReqToTokenPool.
 
         Writes the token indices back into the 2D tensor for each
@@ -361,14 +359,14 @@ class SGLangTarget(BaseTarget):
                 indices = block_table[req.rid]
                 device = state.req_to_token_pool.device
                 token_tensor = torch.tensor(
-                    indices, dtype=torch.int32, device=device,
+                    indices,
+                    dtype=torch.int32,
+                    device=device,
                 )
                 max_len = state.req_to_token_pool.max_context_len
                 num_to_write = min(len(indices), max_len)
                 pool_row = state.req_to_token_pool.req_to_token
-                pool_row[req.req_pool_idx, :num_to_write] = (
-                    token_tensor[:num_to_write]
-                )
+                pool_row[req.req_pool_idx, :num_to_write] = token_tensor[:num_to_write]
 
     def _restore_free_pages(self, state: _EngineState, free_ids: set[int]) -> None:
         """Restore free page set in the token allocator."""
@@ -376,9 +374,7 @@ class SGLangTarget(BaseTarget):
         state.token_allocator.free_pages = torch.tensor(
             sorted(free_ids), dtype=torch.int64, device=device
         )
-        state.token_allocator.release_pages = torch.empty(
-            (0,), dtype=torch.int64, device=device
-        )
+        state.token_allocator.release_pages = torch.empty((0,), dtype=torch.int64, device=device)
 
     def _restore_scheduler(self, scheduler: Scheduler, state: SchedulerState) -> None:
         """Restore SGLang scheduler queues from snapshot.
@@ -394,17 +390,11 @@ class SGLangTarget(BaseTarget):
 
         # Rebuild waiting queue
         scheduler.waiting_queue = [
-            live_requests[rid]
-            for rid in state.waiting
-            if rid in live_requests
+            live_requests[rid] for rid in state.waiting if rid in live_requests
         ]
 
         # Rebuild running batch
-        running_reqs = [
-            live_requests[rid]
-            for rid in state.running
-            if rid in live_requests
-        ]
+        running_reqs = [live_requests[rid] for rid in state.running if rid in live_requests]
         scheduler.running_batch = ScheduleBatch(reqs=running_reqs, batch_is_full=False)
 
     def _inject_canary_requests(self, state: _EngineState) -> None:
@@ -415,10 +405,10 @@ class SGLangTarget(BaseTarget):
         have active requests to work with.
         """
         canary_prompts: list[list[int]] = [
-            list(range(10, 74)),   # 64 tokens
+            list(range(10, 74)),  # 64 tokens
             list(range(10, 138)),  # 128 tokens
             list(range(10, 266)),  # 256 tokens
-            list(range(10, 42)),   # 32 tokens
+            list(range(10, 42)),  # 32 tokens
             list(range(10, 106)),  # 96 tokens
         ]
 

@@ -89,9 +89,7 @@ class IntegrityChecker:
         elapsed_us = (time.monotonic() - start) * 1_000_000
         return CheckResult(violations=violations, elapsed_us=elapsed_us)
 
-    def _check_block_conservation(
-        self, snapshot: Snapshot
-    ) -> list[IntegrityViolation]:
+    def _check_block_conservation(self, snapshot: Snapshot) -> list[IntegrityViolation]:
         """Check that free + allocated == total blocks.
 
         Catches W1 (INV-1, LEAK-1): blocks disappearing from all
@@ -148,9 +146,7 @@ class IntegrityChecker:
 
         return violations
 
-    def _check_queue_exclusivity(
-        self, snapshot: Snapshot
-    ) -> list[IntegrityViolation]:
+    def _check_queue_exclusivity(self, snapshot: Snapshot) -> list[IntegrityViolation]:
         """Check that each request appears in at most one scheduler queue.
 
         Catches W2 (INV-2): requests duplicated across waiting and
@@ -167,16 +163,13 @@ class IntegrityChecker:
             IntegrityViolation(
                 check_name="queue_exclusivity",
                 detail=(
-                    f"{len(overlap)} requests in both waiting and "
-                    f"running: {sorted(overlap)[:5]}"
+                    f"{len(overlap)} requests in both waiting and running: {sorted(overlap)[:5]}"
                 ),
                 severity="critical",
             )
         ]
 
-    def _check_ref_count_integrity(
-        self, snapshot: Snapshot
-    ) -> list[IntegrityViolation]:
+    def _check_ref_count_integrity(self, snapshot: Snapshot) -> list[IntegrityViolation]:
         """Check that no block has a negative reference count.
 
         Catches W2 (INV-3): orphaned blocks with negative ref_count.
@@ -184,9 +177,7 @@ class IntegrityChecker:
         """
         violations: list[IntegrityViolation] = []
 
-        negative_blocks = [
-            b for b in snapshot.cache.blocks if b.ref_count < 0
-        ]
+        negative_blocks = [b for b in snapshot.cache.blocks if b.ref_count < 0]
 
         if negative_blocks:
             violations.append(
@@ -242,7 +233,9 @@ class FastIntegrityChecker:
         return violations
 
     def check_queue_exclusivity(
-        self, waiting_ids: set[str], running_ids: set[str],
+        self,
+        waiting_ids: set[str],
+        running_ids: set[str],
     ) -> list[IntegrityViolation]:
         """O(min(W,R)) queue exclusivity check using set intersection."""
         overlap = waiting_ids & running_ids
@@ -252,10 +245,7 @@ class FastIntegrityChecker:
         return [
             IntegrityViolation(
                 check_name="fast_queue_exclusivity",
-                detail=(
-                    f"{len(overlap)} requests in both queues: "
-                    f"{sorted(overlap)[:5]}"
-                ),
+                detail=(f"{len(overlap)} requests in both queues: {sorted(overlap)[:5]}"),
                 severity="critical",
             )
         ]
