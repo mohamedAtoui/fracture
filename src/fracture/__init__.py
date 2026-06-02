@@ -14,13 +14,13 @@ Quick start::
 Full control::
 
     from fracture.mutators import BlockSwapMutator, ComposeMutator
-    from fracture.oracles import CrashOracle, InvariantOracle, CompositeOracle
+    from fracture.oracles import CrashOracle, InvariantOracle
 
     target = VLLMTarget(model="Qwen/Qwen2.5-0.5B-Instruct")
     campaign = fracture.Campaign(
         target=target,
         mutator=ComposeMutator([BlockSwapMutator()]),
-        oracle=CompositeOracle([CrashOracle(), InvariantOracle()]),
+        oracles=[CrashOracle(), InvariantOracle()],
         iterations=1000,
     )
     findings = campaign.run()
@@ -112,7 +112,7 @@ class Campaign:
 
     target: Target
     mutator: Mutator | None = None
-    oracle: Oracle | None = None
+    oracles: list[Oracle] | None = None
     iterations: int = 100
     seed: int = 42
     warmup: bool = True
@@ -125,12 +125,12 @@ class Campaign:
             self.target.warmup(WarmupConfig(num_requests=self.warmup_requests))
 
         mutator = self.mutator or MutatorFactory.default()
-        oracle = self.oracle or OracleFactory.default()
+        oracles = self.oracles or OracleFactory.default()
 
         config = FuzzConfig(
             iterations=self.iterations,
             seed=self.seed,
             stop_on_first=self.stop_on_first,
         )
-        loop = FuzzLoop(self.target, mutator, oracle, config)
+        loop = FuzzLoop(self.target, mutator, oracles, config)
         return loop.run()

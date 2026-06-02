@@ -58,19 +58,21 @@ class FuzzLoop:
     """The core fuzzing loop.
 
     Implements the snapshot -> mutate -> restore -> step -> check cycle.
-    Yields findings as they are discovered.
+    Yields findings as they are discovered.  Each oracle is checked
+    independently so a single iteration can produce findings of
+    different kinds (e.g. INVARIANT_VIOLATION *and* MEMORY_LEAK).
     """
 
     def __init__(
         self,
         target: Target,
         mutator: Mutator,
-        oracle: Oracle,
+        oracles: list[Oracle],
         config: FuzzConfig | None = None,
     ) -> None:
         self._target = target
         self._mutator = mutator
-        self._oracle = oracle
+        self._oracles = oracles
         self._config = config or FuzzConfig()
         self._rng = Random(self._config.seed)
         self._seen: set[str] = set()
@@ -123,18 +125,24 @@ class FuzzLoop:
             engine_violations = self._target.check_invariants()
             result.violations.extend(engine_violations)
 
-            finding = self._oracle.check(mutated, result)
-            if finding is not None:
-                finding.id = FindingId.generate().value
-                finding.mutator_name = self._mutator.name
-                key = FindingId.deduplicate_key(finding)
-                if key not in self._seen:
-                    self._seen.add(key)
-                    self._update_stats(finding)
-                    yield finding
+            stop = False
+            for oracle in self._oracles:
+                finding = oracle.check(mutated, result)
+                if finding is not None:
+                    finding.id = FindingId.generate().value
+                    finding.mutator_name = self._mutator.name
+                    key = FindingId.deduplicate_key(finding)
+                    if key not in self._seen:
+                        self._seen.add(key)
+                        self._update_stats(finding)
+                        yield finding
 
-                    if self._config.stop_on_first:
-                        break
+                        if self._config.stop_on_first:
+                            stop = True
+                            break
+
+            if stop:
+                break
 
             try:
                 self._target.restore(baseline)

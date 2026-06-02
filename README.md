@@ -31,7 +31,7 @@ Need more control? Compose mutators and oracles:
 
 ```python
 from fracture.mutators import BlockSwapMutator, PrefixCorruptMutator, ComposeMutator
-from fracture.oracles import CrashOracle, InvariantOracle, CompositeOracle
+from fracture.oracles import CrashOracle, InvariantOracle
 
 target = VLLMTarget(model="Qwen/Qwen2.5-0.5B-Instruct")
 
@@ -41,10 +41,10 @@ campaign = fracture.Campaign(
         BlockSwapMutator(),
         PrefixCorruptMutator(corruption_rate=0.1),
     ]),
-    oracle=CompositeOracle([
+    oracles=[
         CrashOracle(),
         InvariantOracle(),
-    ]),
+    ],
     iterations=1000,
 )
 findings = campaign.run()

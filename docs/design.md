@@ -134,20 +134,21 @@ mutator = ComposeMutator([
     SchedulerReorderMutator(),
 ])
 
-# Compose oracles: check all of them
-oracle = CompositeOracle([
+# List oracles: each one is checked independently per iteration
+oracles = [
     CrashOracle(),
     InvariantOracle(),
-    OutputDivergenceOracle(tolerance=1e-6),
-])
+    OutputDivergenceOracle(),
+]
 
 # One-line fuzzing
-campaign = fracture.Campaign(target=target, mutator=mutator, oracle=oracle, iterations=1000)
+campaign = fracture.Campaign(target=target, mutator=mutator, oracles=oracles, iterations=1000)
 findings = campaign.run()
 ```
 
 `ComposeMutator` applies mutators in sequence — each one receives the output of the previous.
-`CompositeOracle` checks oracles in order and returns the first finding (or all findings with `check_all()`).
+Each oracle is checked independently per iteration, so a single iteration can produce
+findings of different kinds (e.g. INVARIANT_VIOLATION *and* MEMORY_LEAK).
 
 ## The Fuzzing Loop
 

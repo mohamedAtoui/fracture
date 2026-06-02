@@ -15,7 +15,7 @@ from fracture.oracles.crash import CrashOracle
 from fracture.oracles.distributed import DistributedConsistencyOracle
 from fracture.oracles.invariant import InvariantOracle
 from fracture.oracles.memory_leak import MemoryLeakOracle
-from fracture.oracles.oracle import CompositeOracle
+from fracture.oracles.oracle import CompositeOracle, Oracle
 from fracture.oracles.output import OutputDivergenceOracle
 
 
@@ -23,14 +23,20 @@ class OracleFactory:
     """Factory for standard oracle configurations."""
 
     @staticmethod
-    def default() -> CompositeOracle:
-        """Return the standard oracle used when none is specified."""
-        return CompositeOracle(
-            [
-                CrashOracle(),
-                InvariantOracle(),
-            ]
-        )
+    def default() -> list[Oracle]:
+        """Return the standard oracle list used when none is specified."""
+        return [CrashOracle(), InvariantOracle()]
+
+    @staticmethod
+    def all() -> list[Oracle]:
+        """Return every built-in oracle for maximum coverage."""
+        return [
+            CrashOracle(),
+            InvariantOracle(),
+            OutputDivergenceOracle(),
+            AccountingOracle(),
+            MemoryLeakOracle(),
+        ]
 
 
 __all__ = [

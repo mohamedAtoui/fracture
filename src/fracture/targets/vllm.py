@@ -6,10 +6,12 @@ Scheduler) and Fracture's abstract Snapshot model.
 
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass
 
 from vllm import LLM
 from vllm.config.model import ModelDType
+from vllm.sampling_params import SamplingParams
 from vllm.v1.core.block_pool import BlockHashToBlockMap, BlockPool
 from vllm.v1.core.kv_cache_coordinator import KVCacheCoordinator
 from vllm.v1.core.kv_cache_manager import KVCacheManager
@@ -18,7 +20,7 @@ from vllm.v1.core.sched.scheduler import Scheduler
 from vllm.v1.core.single_type_kv_cache_manager import SingleTypeKVCacheManager
 from vllm.v1.engine.core import EngineCore
 from vllm.v1.engine.core_client import InprocClient
-from vllm.v1.request import Request
+from vllm.v1.request import Request, RequestStatus
 
 from fracture.oracles.oracle import Severity, StepResult, Violation
 from fracture.snapshot import (
@@ -32,6 +34,8 @@ from fracture.snapshot import (
 from fracture.targets import TargetRegistry
 from fracture.targets.base import BaseTarget
 from fracture.targets.target import WarmupConfig
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass
@@ -88,6 +92,8 @@ class VLLMTarget(BaseTarget):
         self._dtype = dtype
         self._max_model_len = max_model_len
         self._state: _EngineState | None = None
+        self._baseline_output: list[list[int]] | None = None
+        self._canary_requests: list[Request] = []
 
     def _ensure_engine(self) -> _EngineState:
         """Lazily initialize the vLLM engine on first use."""
@@ -121,6 +127,13 @@ class VLLMTarget(BaseTarget):
         return self._state
 
     def warmup(self, config: WarmupConfig) -> None:
+        """Run warmup requests and inject canary requests for fuzzing.
+
+        Warmup fills the KV cache and prefix cache with realistic data.
+        After warmup completes, canary requests are injected into the
+        scheduler so that scheduler mutators and accounting oracles
+        have active requests to work with during the fuzzing loop.
+        """
         state = self._ensure_engine()
         prompts = [
             "Hello, how are you?" * (length // 20 + 1)
@@ -129,6 +142,17 @@ class VLLMTarget(BaseTarget):
         for i in range(config.num_requests):
             prompt = prompts[i % len(prompts)]
             state.engine.generate(prompt, sampling_params=None)
+
+        # Capture baseline output for output divergence detection.
+        probe_output = state.engine.generate(
+            "The capital of France is",
+            SamplingParams(max_tokens=16, temperature=0.0),
+        )
+        baseline_tokens: list[list[int]] = [list(out.outputs[0].token_ids) for out in probe_output]
+        self._baseline_output = baseline_tokens
+
+        # Inject canary requests that stay active in the scheduler.
+        self._inject_canary_requests(state)
 
     def snapshot(self) -> Snapshot:
         state = self._ensure_engine()
@@ -147,10 +171,14 @@ class VLLMTarget(BaseTarget):
 
         scheduler_state = self._snapshot_scheduler(state.scheduler)
 
+        engine_specific = self._snapshot_engine_specific()
+        if self._baseline_output is not None:
+            engine_specific["baseline_output"] = self._baseline_output
+
         return Snapshot(
             cache=cache,
             scheduler=scheduler_state,
-            engine_specific=self._snapshot_engine_specific(),
+            engine_specific=engine_specific,
         )
 
     def restore(self, snapshot: Snapshot) -> None:
@@ -158,18 +186,39 @@ class VLLMTarget(BaseTarget):
         self._restore_block_table(state.cache_manager, snapshot.cache.block_table)
         self._restore_free_blocks(state.cache_manager, snapshot.cache.free_block_ids)
         self._restore_prefix_cache(state.cache_manager, snapshot.cache.prefix_cache)
+        self._restore_ref_counts(state.cache_manager, snapshot.cache.blocks)
         self._restore_scheduler(state.scheduler, snapshot.scheduler)
 
     def step(self) -> StepResult:
+        """Execute one scheduler step and an output probe.
+
+        Runs ``scheduler.schedule()`` to advance the engine, then performs
+        a lightweight ``generate()`` probe to capture output tokens for
+        the output divergence oracle.
+        """
         state = self._ensure_engine()
         try:
             output = state.scheduler.schedule()
-            return StepResult(
-                crashed=False,
-                metadata={"schedule_output": str(output)},
-            )
         except Exception as exc:
             return StepResult(crashed=True, exception=exc)
+
+        # Lightweight output probe: generate a few tokens on a fixed prompt
+        # to detect whether the corrupted state caused output divergence.
+        output_tokens: list[list[int]] | None = None
+        try:
+            probe_output = state.engine.generate(
+                "The capital of France is",
+                SamplingParams(max_tokens=16, temperature=0.0),
+            )
+            output_tokens = [list(out.outputs[0].token_ids) for out in probe_output]
+        except Exception:
+            logger.debug("Output probe failed after step", exc_info=True)
+
+        return StepResult(
+            crashed=False,
+            output_tokens=output_tokens,
+            metadata={"schedule_output": str(output)},
+        )
 
     def check_invariants(self) -> list[Violation]:
         """Check engine-specific invariants on real vLLM internal state."""
@@ -265,7 +314,7 @@ class VLLMTarget(BaseTarget):
         return cache
 
     def _snapshot_scheduler(self, scheduler: Scheduler) -> SchedulerState:
-        """Extract scheduler queue state."""
+        """Extract scheduler queue state including accounting fields."""
         waiting: list[str] = []
         running: list[str] = []
         requests: dict[str, RequestState] = {}
@@ -279,6 +328,8 @@ class VLLMTarget(BaseTarget):
                 prompt_len=req.num_prompt_tokens,
                 generated_len=req.num_output_tokens,
                 status="waiting",
+                num_cached_tokens=req.num_computed_tokens,
+                num_preemptions=req.num_preemptions,
             )
 
         for req in scheduler.running:
@@ -289,6 +340,8 @@ class VLLMTarget(BaseTarget):
                 prompt_len=req.num_prompt_tokens,
                 generated_len=req.num_output_tokens,
                 status="running",
+                num_cached_tokens=req.num_computed_tokens,
+                num_preemptions=req.num_preemptions,
             )
 
         return SchedulerState(waiting=waiting, running=running, requests=requests)
@@ -333,13 +386,17 @@ class VLLMTarget(BaseTarget):
         """Restore vLLM scheduler queues from snapshot state.
 
         Rebuilds the waiting and running queues using Request objects
-        already known to the engine. Requests in the snapshot that don't
-        exist in the engine are skipped (the snapshot may reference
-        requests that were completed or never existed in this engine).
+        already known to the engine (including canary requests injected
+        during warmup). Requests in the snapshot that don't exist in
+        the engine are skipped.
         """
-        # Build lookup of live Request objects before clearing queues
+        # Build lookup of live Request objects before clearing queues.
+        # Include canary requests so scheduler mutations that reference
+        # them can be properly restored.
         live_requests: dict[str, Request] = {str(req.request_id): req for req in scheduler.waiting}
         for req in scheduler.running:
+            live_requests[str(req.request_id)] = req
+        for req in self._canary_requests:
             live_requests[str(req.request_id)] = req
 
         # Clear and rebuild waiting queue
@@ -356,6 +413,68 @@ class VLLMTarget(BaseTarget):
             req = live_requests.get(rid)
             if req is not None:
                 scheduler.running.append(req)
+
+    def _inject_canary_requests(self, state: _EngineState) -> None:
+        """Inject synthetic in-flight requests into the scheduler.
+
+        Creates Request objects with realistic prompt tokens and adds them
+        to the waiting and running queues so scheduler mutators and the
+        accounting oracle have active requests to work with.  Also
+        allocates KV cache blocks for running requests so that block table
+        mutations affect realistic state.
+        """
+        pool: BlockPool = state.cache_manager.block_pool
+        coordinator: KVCacheCoordinator = state.cache_manager.coordinator
+
+        canary_prompts: list[list[int]] = [
+            list(range(10, 74)),  # 64 tokens
+            list(range(10, 138)),  # 128 tokens
+            list(range(10, 266)),  # 256 tokens
+            list(range(10, 42)),  # 32 tokens
+            list(range(10, 106)),  # 96 tokens
+        ]
+
+        self._canary_requests.clear()
+
+        for idx, prompt_ids in enumerate(canary_prompts):
+            req = Request(
+                request_id=f"canary_{idx}",
+                prompt_token_ids=prompt_ids,
+                sampling_params=SamplingParams(max_tokens=32, temperature=0.0),
+                pooling_params=None,
+            )
+            self._canary_requests.append(req)
+
+            # First 3 go to running (partially processed), rest to waiting.
+            if idx < 3:
+                req.status = RequestStatus.RUNNING
+                state.scheduler.running.append(req)
+
+                # Allocate blocks for running canaries.
+                num_blocks = len(prompt_ids) // 16 + 1
+                allocated_blocks: list[KVCacheBlock] = []
+                for _ in range(min(num_blocks, pool.free_block_queue.num_free_blocks)):
+                    block = pool.free_block_queue.popleft()
+                    allocated_blocks.append(block)
+
+                if allocated_blocks:
+                    manager: SingleTypeKVCacheManager
+                    for manager in coordinator.single_type_managers:
+                        manager.req_to_blocks[req.request_id] = list(allocated_blocks)
+            else:
+                state.scheduler.waiting.add_request(req)
+
+    def _restore_ref_counts(self, cache_manager: KVCacheManager, blocks: list[Block]) -> None:
+        """Restore block ref counts from snapshot state.
+
+        Without this, ref count mutations (leak, underflow) are lost
+        on restore because only block table / free list / prefix cache
+        are written back.
+        """
+        pool: BlockPool = cache_manager.block_pool
+        for snapshot_block in blocks:
+            if snapshot_block.id < len(pool.blocks):
+                pool.blocks[snapshot_block.id].ref_cnt = snapshot_block.ref_count
 
 
 TargetRegistry.register("vllm", VLLMTarget)

@@ -148,7 +148,6 @@ class ExperimentRunner:
         )
         from fracture.oracles import (
             AccountingOracle,
-            CompositeOracle,
             CrashOracle,
             InvariantOracle,
             MemoryLeakOracle,
@@ -197,15 +196,13 @@ class ExperimentRunner:
             ]
         )
 
-        oracle = CompositeOracle(
-            [
-                CrashOracle(),
-                InvariantOracle(),
-                OutputDivergenceOracle(),
-                AccountingOracle(),
-                MemoryLeakOracle(),
-            ]
-        )
+        oracles = [
+            CrashOracle(),
+            InvariantOracle(),
+            OutputDivergenceOracle(),
+            AccountingOracle(),
+            MemoryLeakOracle(),
+        ]
 
         try:
             target = VLLMTarget(
@@ -223,7 +220,7 @@ class ExperimentRunner:
                 iterations=config.iterations,
                 seed=config.seed,
             )
-            loop = FuzzLoop(target, mutator, oracle, fuzz_config)
+            loop = FuzzLoop(target, mutator, oracles, fuzz_config)
             findings = loop.run()
             stats = loop.stats
             elapsed = time.monotonic() - start
