@@ -17,10 +17,10 @@ Targets translate between a specific inference engine's internal types and Fract
 Targets register themselves by name for discovery:
 
 ```python
-from fracture.targets import get_target, list_targets
+from fracture.targets import TargetRegistry
 
-target_cls = get_target("vllm")
-print(list_targets())  # ["vllm"]
+target_cls = TargetRegistry.get("vllm")
+print(TargetRegistry.list_names())  # ["vllm"]
 ```
 
 ## Adding a New Engine

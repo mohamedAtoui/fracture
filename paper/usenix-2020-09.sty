@@ -1,0 +1,95 @@
+% usenix-2020-09.sty  -- produced by Overleaf / USENIX
+% Adapted for USENIX Security '25 submission format
+
+\NeedsTeXFormat{LaTeX2e}
+\ProvidesPackage{usenix-2020-09}[2020/09/01 USENIX submission style]
+
+% -- Page layout
+\setlength{\textheight}{9.0in}
+\setlength{\columnsep}{0.25in}
+\setlength{\textwidth}{7.0in}
+
+\setlength{\topmargin}{0.0in}
+\setlength{\headheight}{0.0in}
+\setlength{\headsep}{0.0in}
+
+\setlength{\oddsidemargin}{-0.25in}
+\setlength{\evensidemargin}{-0.25in}
+
+% -- Paragraph formatting
+\setlength{\parindent}{1em}
+\setlength{\parskip}{0pt}
+
+% -- Section/subsection title formatting
+\renewcommand{\section}{%
+  \@startsection{section}{1}{\z@}%
+  {-10\p@ \@plus -4\p@ \@minus -2\p@}%
+  {4\p@}%
+  {\normalfont\large\bfseries}%
+}
+\renewcommand{\subsection}{%
+  \@startsection{subsection}{2}{\z@}%
+  {-8\p@ \@plus -2\p@ \@minus -\p@}%
+  {4\p@}%
+  {\normalfont\normalsize\bfseries}%
+}
+\renewcommand{\subsubsection}{%
+  \@startsection{subsubsection}{3}{\z@}%
+  {-6\p@ \@plus -\p@}%
+  {2\p@}%
+  {\normalfont\normalsize\itshape}%
+}
+\renewcommand{\paragraph}{%
+  \@startsection{paragraph}{4}{\z@}%
+  {3.25ex \@plus 1ex \@minus .2ex}%
+  {-1em}%
+  {\normalfont\normalsize\bfseries}%
+}
+
+% -- Title formatting
+\renewcommand{\maketitle}{%
+  \par
+  \begingroup
+  \renewcommand{\thefootnote}{\fnsymbol{footnote}}%
+  \twocolumn[\@maketitle]%
+  \endgroup
+  \setcounter{footnote}{0}%
+}
+
+\renewcommand{\@maketitle}{%
+  \newpage
+  \null
+  \vskip 2em%
+  \begin{center}%
+    {\Large\bfseries \@title \par}%
+    \vskip 1.5em%
+    {\large \lineskip .5em%
+      \begin{tabular}[t]{c}%
+        \@author
+      \end{tabular}\par}%
+    \vskip 1em%
+    {\large \@date}%
+  \end{center}%
+  \par
+  \vskip 1.5em%
+}
+
+% -- Abstract
+\renewenvironment{abstract}{%
+  \begin{quote}%
+  {\bfseries Abstract\vspace{-.5em}\vspace{0pt}}%
+}{%
+  \end{quote}%
+}
+
+% -- Footnote formatting
+\renewcommand{\footnoterule}{%
+  \kern-3\p@
+  \hrule width 2in
+  \kern 2.6\p@
+}
+
+% -- Page numbers
+\pagestyle{plain}
+
+\endinput

@@ -8,6 +8,7 @@ StepResult, Severity, FindingKind.
 from __future__ import annotations
 
 import json
+import uuid
 from dataclasses import dataclass, field
 from enum import Enum, auto
 from pathlib import Path
@@ -52,10 +53,31 @@ class StepResult:
     violations: list[Violation] = field(default_factory=list)
     duration_ms: float = 0.0
     metadata: Metadata = field(default_factory=dict)
+    snapshot_after: Snapshot | None = None
 
     @property
     def invariant_violated(self) -> bool:
         return len(self.violations) > 0
+
+
+@dataclass(frozen=True)
+class FindingId:
+    """Unique identifier for a fuzzing finding.
+
+    Owns ID generation and deduplication key construction.
+    """
+
+    value: str
+
+    @classmethod
+    def generate(cls) -> FindingId:
+        """Create a new random finding ID."""
+        return cls(value=uuid.uuid4().hex[:12])
+
+    @staticmethod
+    def deduplicate_key(finding: Finding) -> str:
+        """Build a key for deduplicating findings by kind + mutator + summary."""
+        return f"{finding.kind.name}:{finding.mutator_name}:{finding.summary}"
 
 
 @dataclass

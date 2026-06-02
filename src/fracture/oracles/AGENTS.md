@@ -3,7 +3,7 @@
 ## Ownership
 
 - The `Oracle` protocol, `CompositeOracle`, and all finding/violation types (`Finding`, `Violation`, `StepResult`, `Severity`, `FindingKind`) live in `oracle.py`.
-- Each detection strategy gets its own file named after what it detects: `crash.py`, `invariant.py`, `output.py`, `accounting.py`, `memory_leak.py`, `distributed.py`.
+- Each detection strategy gets its own file named after what it detects: `crash.py`, `invariant.py`, `output.py`, `scheduling.py`, `accounting.py`, `memory_leak.py`, `distributed.py`.
 
 ## Adding a New Oracle
 

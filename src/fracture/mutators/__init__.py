@@ -62,6 +62,23 @@ from fracture.mutators.speculative import (
     RaggedAcceptanceMutator,
 )
 
+
+class MutatorFactory:
+    """Factory for standard mutator configurations."""
+
+    @staticmethod
+    def default() -> ComposeMutator:
+        """Return the standard mutator used when none is specified."""
+        return ComposeMutator(
+            [
+                BlockSwapMutator(),
+                BlockCorruptMutator(),
+                PrefixCorruptMutator(),
+                SchedulerReorderMutator(),
+            ]
+        )
+
+
 __all__ = [
     "BlockBoundaryCorruptMutator",
     "BlockCorruptMutator",
@@ -81,6 +98,7 @@ __all__ = [
     "DuplicateRequestMutator",
     "InjectTarget",
     "IntraStepReuseMutator",
+    "MutatorFactory",
     "PartialPrefixEvictMutator",
     "PhantomPrefixMutator",
     "PoolExhaustionMutator",
@@ -106,17 +124,4 @@ __all__ = [
     "TokenCountCorruptionMutator",
     "TransferCorruptionMutator",
     "UnboundedPrefixGrowthMutator",
-    "default_mutator",
 ]
-
-
-def default_mutator() -> ComposeMutator:
-    """Return the standard mutator used when none is specified."""
-    return ComposeMutator(
-        [
-            BlockSwapMutator(),
-            BlockCorruptMutator(),
-            PrefixCorruptMutator(),
-            SchedulerReorderMutator(),
-        ]
-    )

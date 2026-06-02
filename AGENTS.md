@@ -23,6 +23,7 @@
 ## Style
 
 - **Prefer list comprehensions** over `for` loops with `.append()` when building a list. Use generator expressions for `sum()`, `any()`, `all()`.
+- **No free functions.** All logic must live in classes, dataclasses, or other structured types. No module-level helper functions. If a helper feels necessary, it belongs as a method on the relevant class or as a `@staticmethod`.
 
 ## Imports
 
@@ -50,6 +51,7 @@
 - `fracture/oracles/invariant.py` -- structural invariant checks
 - `fracture/oracles/accounting.py` -- token count, position ID, cached token accounting checks
 - `fracture/oracles/memory_leak.py` -- block leak detection across steps
+- `fracture/oracles/scheduling.py` -- scheduling decision divergence detection
 - `fracture/oracles/distributed.py` -- cross-rank and transfer consistency checks
 - `fracture/targets/target.py` -- Target protocol, WarmupConfig
 - `fracture/targets/errors.py` -- all target-domain errors (FractureError, TargetNotInstalledError, etc.)

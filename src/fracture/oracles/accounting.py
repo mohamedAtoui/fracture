@@ -19,6 +19,10 @@ class AccountingOracle:
     """Check that cached token counts, generated lengths, position IDs, and
     block counts are internally consistent after a step.
 
+    Uses the post-step snapshot (``after.snapshot_after``) to check the
+    engine's actual state after processing the corrupted input.  Checking
+    the pre-step mutated snapshot would be tautological.
+
     Detects preemption accounting bugs, position drift, and token count
     corruption that silently produce garbage output without crashing.
     """
@@ -26,11 +30,16 @@ class AccountingOracle:
     name: str = "accounting"
 
     def check(self, before: Snapshot, after: StepResult) -> Finding | None:
+        post_step = after.snapshot_after
+        if post_step is None:
+            return None
+
         violations: list[Violation] = []
 
-        violations.extend(self._check_cached_tokens(before))
-        violations.extend(self._check_position_ids(before))
-        violations.extend(self._check_generated_len(before))
+        violations.extend(self._check_cached_tokens(post_step))
+        violations.extend(self._check_position_ids(post_step))
+        violations.extend(self._check_generated_len(post_step))
+        violations.extend(self._check_accounting_drift(before, post_step))
 
         if not violations:
             return None
@@ -115,6 +124,49 @@ class AccountingOracle:
                         invariant="non_negative_generated_len",
                         detail=(f"Request '{rid}' has negative generated_len={req.generated_len}"),
                         severity=Severity.HIGH,
+                    )
+                )
+        return violations
+
+    def _check_accounting_drift(self, clean: Snapshot, post_step: Snapshot) -> list[Violation]:
+        """Detect when corrupted accounting fields persist after a step.
+
+        Compares the clean (pre-mutation) snapshot against the post-step
+        snapshot.  If ``num_cached_tokens`` or ``num_preemptions`` changed
+        and the engine preserved the corruption, it indicates the engine
+        has no self-correction for accounting fields.
+
+        Checks all requests present in both snapshots (running and
+        waiting), because corrupted running requests may be preempted
+        to waiting during ``schedule()``.
+        """
+        violations: list[Violation] = []
+        post_all_rids = set(post_step.scheduler.running) | set(post_step.scheduler.waiting)
+        for rid in post_all_rids:
+            post_req = post_step.scheduler.requests.get(rid)
+            clean_req = clean.scheduler.requests.get(rid)
+            if post_req is None or clean_req is None:
+                continue
+            if post_req.num_cached_tokens != clean_req.num_cached_tokens:
+                violations.append(
+                    Violation(
+                        invariant="cached_tokens_drift",
+                        detail=(
+                            f"Request '{rid}' num_cached_tokens drifted from "
+                            f"{clean_req.num_cached_tokens} to {post_req.num_cached_tokens}"
+                        ),
+                        severity=Severity.HIGH,
+                    )
+                )
+            if post_req.num_preemptions != clean_req.num_preemptions:
+                violations.append(
+                    Violation(
+                        invariant="preemption_count_drift",
+                        detail=(
+                            f"Request '{rid}' num_preemptions drifted from "
+                            f"{clean_req.num_preemptions} to {post_req.num_preemptions}"
+                        ),
+                        severity=Severity.MEDIUM,
                     )
                 )
         return violations

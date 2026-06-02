@@ -67,5 +67,5 @@ class NoTargetFoundError(FractureError):
         super().__init__(
             f"No target registered with name '{name}'.\n"
             f"  Available targets: {avail_str}\n"
-            f"  Register a custom target with fracture.targets.register()."
+            f"  Register a custom target with fracture.targets.TargetRegistry.register()."
         )
