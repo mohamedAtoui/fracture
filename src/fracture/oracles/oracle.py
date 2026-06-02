@@ -52,6 +52,7 @@ class StepResult:
     violations: list[Violation] = field(default_factory=list)
     duration_ms: float = 0.0
     metadata: Metadata = field(default_factory=dict)
+    snapshot_after: Snapshot | None = None
 
     @property
     def invariant_violated(self) -> bool:

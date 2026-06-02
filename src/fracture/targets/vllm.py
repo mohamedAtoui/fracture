@@ -6,7 +6,7 @@ Scheduler) and Fracture's abstract Snapshot model.
 
 from __future__ import annotations
 
-from vllm import LLM
+from vllm import LLM, SamplingParams
 from vllm.config.model import ModelDType
 from vllm.v1.core.block_pool import BlockHashToBlockMap, BlockPool
 from vllm.v1.core.kv_cache_coordinator import KVCacheCoordinator
@@ -18,7 +18,7 @@ from vllm.v1.engine.core import EngineCore
 from vllm.v1.engine.core_client import InprocClient
 from vllm.v1.request import Request
 
-from fracture.oracles.oracle import StepResult, Violation
+from fracture.oracles.oracle import Severity, StepResult, Violation
 from fracture.snapshot import (
     Block,
     CacheState,
@@ -75,6 +75,10 @@ class VLLMTarget(BaseTarget):
         self._engine: LLM | None = None
         self._scheduler: Scheduler | None = None
         self._cache_manager: KVCacheManager | None = None
+        self._probe_prompt: str = "What is 2+2? Answer briefly:"
+        self._probe_params: SamplingParams = SamplingParams(
+            max_tokens=8, temperature=0.0,
+        )
 
     def _ensure_engine(self) -> None:
         """Lazily initialize the vLLM engine on first use."""
@@ -147,18 +151,68 @@ class VLLMTarget(BaseTarget):
     def step(self) -> StepResult:
         self._ensure_engine()
         assert self._scheduler is not None
+        assert self._engine is not None
         try:
             output = self._scheduler.schedule()
+
+            # Run a short probe generation to capture output tokens.
+            # This exercises the model with the (possibly corrupted)
+            # KV cache, revealing output divergence caused by bad state.
+            output_tokens: list[list[int]] | None = None
+            try:
+                probe_outputs = self._engine.generate(
+                    self._probe_prompt,
+                    sampling_params=self._probe_params,
+                )
+                output_tokens = [
+                    list(o.outputs[0].token_ids)
+                    for o in probe_outputs
+                    if o.outputs
+                ]
+            except Exception:
+                pass
+
             return StepResult(
                 crashed=False,
+                output_tokens=output_tokens,
                 metadata={"schedule_output": str(output)},
             )
         except Exception as exc:
             return StepResult(crashed=True, exception=exc)
 
     def check_invariants(self) -> list[Violation]:
+        """Check engine-specific invariants on real vLLM internal state."""
         self._ensure_engine()
+        assert self._cache_manager is not None
+        assert self._scheduler is not None
         violations: list[Violation] = []
+
+        pool: BlockPool = self._cache_manager.block_pool
+        free_count = pool.free_block_queue.num_free_blocks
+        total_count = len(pool.blocks)
+        coordinator: KVCacheCoordinator = self._cache_manager.coordinator
+
+        # Count blocks currently assigned to requests
+        allocated_count = 0
+        manager: SingleTypeKVCacheManager
+        for manager in coordinator.single_type_managers:
+            for kv_blocks in manager.req_to_blocks.values():
+                allocated_count += len(kv_blocks)
+
+        # If free + allocated > total, something is wrong
+        if free_count + allocated_count > total_count:
+            violations.append(
+                Violation(
+                    invariant="engine_block_overcount",
+                    detail=(
+                        f"Engine reports {free_count} free + {allocated_count} "
+                        f"allocated = {free_count + allocated_count} but only "
+                        f"{total_count} blocks exist"
+                    ),
+                    severity=Severity.HIGH,
+                )
+            )
+
         return violations
 
     # -- Snapshot helpers (read from vLLM internals) --

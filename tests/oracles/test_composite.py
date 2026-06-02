@@ -36,7 +36,12 @@ class TestCompositeOracle:
             ),
             scheduler=SchedulerState(waiting=[], running=[], requests={}),
         )
-        result = StepResult(crashed=True, exception=RuntimeError("crash"))
+        # Provide snapshot_after so InvariantOracle can check post-step state
+        result = StepResult(
+            crashed=True,
+            exception=RuntimeError("crash"),
+            snapshot_after=snap,
+        )
         composite = CompositeOracle([CrashOracle(), InvariantOracle()])
         findings = composite.check_all(snap, result)
         assert len(findings) == 2

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import copy
 import time
 import uuid
@@ -35,6 +36,8 @@ class CampaignStats:
     crashes: int = 0
     invariant_violations: int = 0
     output_divergences: int = 0
+    accounting_mismatches: int = 0
+    memory_leaks: int = 0
     elapsed_ms: float = 0.0
 
     def __str__(self) -> str:
@@ -43,7 +46,9 @@ class CampaignStats:
             f"{self.findings} findings "
             f"({self.crashes} crashes, "
             f"{self.invariant_violations} invariant violations, "
-            f"{self.output_divergences} output divergences) "
+            f"{self.output_divergences} output divergences, "
+            f"{self.accounting_mismatches} accounting, "
+            f"{self.memory_leaks} leaks) "
             f"in {self.elapsed_ms:.0f}ms"
         )
 
@@ -91,6 +96,18 @@ class FuzzLoop:
         baseline = self._target.snapshot()
         start = time.monotonic()
 
+        # Capture baseline output for output divergence comparison.
+        # Step from a clean baseline and record the output tokens so that
+        # OutputDivergenceOracle can detect mutations that alter output.
+        try:
+            self._target.restore(copy.deepcopy(baseline))
+            baseline_result = self._target.step()
+            if baseline_result.output_tokens is not None:
+                baseline.engine_specific["baseline_output"] = baseline_result.output_tokens
+            self._target.restore(baseline)
+        except Exception:
+            pass
+
         for i in range(self._config.iterations):
             self._stats.iterations = i + 1
 
@@ -108,6 +125,13 @@ class FuzzLoop:
                     exception=exc,
                     duration_ms=(time.monotonic() - start) * 1000,
                 )
+
+            # Capture post-step snapshot so oracles can check the engine's
+            # actual state after processing the corrupted input -- not the
+            # mutation we injected, which would be tautological.
+            if not result.crashed:
+                with contextlib.suppress(Exception):
+                    result.snapshot_after = self._target.snapshot()
 
             engine_violations = self._target.check_invariants()
             result.violations.extend(engine_violations)
@@ -140,3 +164,7 @@ class FuzzLoop:
             self._stats.invariant_violations += 1
         elif finding.kind == FindingKind.OUTPUT_DIVERGENCE:
             self._stats.output_divergences += 1
+        elif finding.kind == FindingKind.ACCOUNTING_MISMATCH:
+            self._stats.accounting_mismatches += 1
+        elif finding.kind == FindingKind.MEMORY_LEAK:
+            self._stats.memory_leaks += 1

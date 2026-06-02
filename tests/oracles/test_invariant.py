@@ -15,7 +15,7 @@ from fracture.snapshot import (
 class TestInvariantOracle:
     def test_clean_snapshot(self, snapshot: Snapshot) -> None:
         oracle = InvariantOracle()
-        result = StepResult()
+        result = StepResult(snapshot_after=snapshot)
         finding = oracle.check(snapshot, result)
         assert finding is None
 
@@ -29,7 +29,7 @@ class TestInvariantOracle:
             ),
             scheduler=SchedulerState(waiting=[], running=[], requests={}),
         )
-        finding = oracle.check(snap, StepResult())
+        finding = oracle.check(snap, StepResult(snapshot_after=snap))
         assert finding is not None
         assert finding.kind == FindingKind.INVARIANT_VIOLATION
         assert finding.severity == Severity.HIGH
@@ -44,7 +44,7 @@ class TestInvariantOracle:
             ),
             scheduler=SchedulerState(waiting=[], running=[], requests={}),
         )
-        finding = oracle.check(snap, StepResult())
+        finding = oracle.check(snap, StepResult(snapshot_after=snap))
         assert finding is not None
         assert "negative" in finding.summary.lower()
 
@@ -59,7 +59,7 @@ class TestInvariantOracle:
             ),
             scheduler=SchedulerState(waiting=[], running=[], requests={}),
         )
-        finding = oracle.check(snap, StepResult())
+        finding = oracle.check(snap, StepResult(snapshot_after=snap))
         assert finding is not None
         assert "does not exist" in finding.summary
 
@@ -73,7 +73,7 @@ class TestInvariantOracle:
                 requests={},
             ),
         )
-        finding = oracle.check(snap, StepResult())
+        finding = oracle.check(snap, StepResult(snapshot_after=snap))
         assert finding is not None
         assert "ghost_req" in finding.summary
 
@@ -112,5 +112,51 @@ class TestInvariantOracle:
                 requests={},
             ),
         )
+        finding = oracle.check(snap, StepResult(snapshot_after=snap))
+        assert finding is None
+
+    def test_no_snapshot_after_no_finding(self) -> None:
+        """Without a post-step snapshot, only engine violations are checked."""
+        oracle = InvariantOracle()
+        snap = Snapshot(
+            cache=CacheState(
+                blocks=[Block(id=0, ref_count=-5)],
+                block_table={"r1": [0]},
+                free_block_ids={0},
+            ),
+            scheduler=SchedulerState(
+                waiting=["missing"],
+                running=[],
+                requests={},
+            ),
+        )
+        # No snapshot_after, no engine violations → no finding
         finding = oracle.check(snap, StepResult())
+        assert finding is None
+
+    def test_post_step_checked_not_pre_step(self) -> None:
+        """Verify that the oracle checks post-step state, not pre-step."""
+        oracle = InvariantOracle()
+        # Pre-step (mutated) snapshot has violations
+        mutated = Snapshot(
+            cache=CacheState(
+                blocks=[Block(id=0), Block(id=1)],
+                block_table={"r1": [0]},
+                free_block_ids={0, 1},  # overlap with allocated
+            ),
+            scheduler=SchedulerState(waiting=[], running=[], requests={}),
+        )
+        # Post-step snapshot is fully clean (no block table refs to
+        # unknown requests, no overlaps)
+        clean_post = Snapshot(
+            cache=CacheState(
+                blocks=[Block(id=0), Block(id=1)],
+                block_table={},
+                free_block_ids={0, 1},
+            ),
+            scheduler=SchedulerState(waiting=[], running=[], requests={}),
+        )
+        result = StepResult(snapshot_after=clean_post)
+        # Should NOT find violations since post-step is clean
+        finding = oracle.check(mutated, result)
         assert finding is None

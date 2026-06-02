@@ -19,6 +19,10 @@ class AccountingOracle:
     """Check that cached token counts, generated lengths, position IDs, and
     block counts are internally consistent after a step.
 
+    Uses the post-step snapshot (``after.snapshot_after``) to check the
+    engine's actual state after processing the corrupted input.  Checking
+    the pre-step mutated snapshot would be tautological.
+
     Detects preemption accounting bugs, position drift, and token count
     corruption that silently produce garbage output without crashing.
     """
@@ -26,11 +30,15 @@ class AccountingOracle:
     name: str = "accounting"
 
     def check(self, before: Snapshot, after: StepResult) -> Finding | None:
+        post_step = after.snapshot_after
+        if post_step is None:
+            return None
+
         violations: list[Violation] = []
 
-        violations.extend(self._check_cached_tokens(before))
-        violations.extend(self._check_position_ids(before))
-        violations.extend(self._check_generated_len(before))
+        violations.extend(self._check_cached_tokens(post_step))
+        violations.extend(self._check_position_ids(post_step))
+        violations.extend(self._check_generated_len(post_step))
 
         if not violations:
             return None

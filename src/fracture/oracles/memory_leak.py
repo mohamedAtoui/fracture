@@ -18,9 +18,12 @@ from fracture.snapshot import BlockId, Snapshot
 class MemoryLeakOracle:
     """Compare free + allocated + prefix block counts across steps.
 
-    If blocks disappear from all three pools between the before-snapshot
-    and the step result, that's a leak. Detects ref count leaks, completion
-    without cleanup, and staging ring leaks.
+    Uses the post-step snapshot (``after.snapshot_after``) to check the
+    engine's actual state.  If blocks that existed before the step have
+    vanished from all pools in the post-step snapshot, that's a leak.
+
+    Detects ref count leaks, completion without cleanup, and staging ring
+    leaks.
 
     This oracle is stateful: it accumulates block counts across calls and
     reports a leak when the deficit exceeds ``threshold``.
@@ -31,9 +34,16 @@ class MemoryLeakOracle:
     _history: list[set[BlockId]] = field(default_factory=list, repr=False)
 
     def check(self, before: Snapshot, after: StepResult) -> Finding | None:
-        accounted = self._accounted_blocks(before)
-        all_ids = {b.id for b in before.cache.blocks}
-        leaked = all_ids - accounted
+        post_step = after.snapshot_after
+        if post_step is None:
+            return None
+
+        # Compare blocks known before the step against those accounted
+        # for after the step.  Any that disappeared are leaked.
+        all_ids_before = {b.id for b in before.cache.blocks}
+        accounted_after = self._accounted_blocks(post_step)
+        all_ids_after = {b.id for b in post_step.cache.blocks}
+        leaked = (all_ids_before & all_ids_after) - accounted_after
 
         self._history.append(leaked)
 
@@ -45,7 +55,7 @@ class MemoryLeakOracle:
                 invariant="no_block_leak",
                 detail=(
                     f"{len(leaked)} blocks are not free, allocated, or in "
-                    f"prefix cache: {sorted(leaked)[:5]}"
+                    f"prefix cache after step: {sorted(leaked)[:5]}"
                 ),
                 severity=Severity.HIGH if len(leaked) > 3 else Severity.MEDIUM,
             )

@@ -16,11 +16,15 @@ from fracture.snapshot import Snapshot
 
 @dataclass
 class InvariantOracle:
-    """Check structural invariants on the snapshot after stepping.
+    """Check structural invariants on the engine's post-step snapshot.
 
-    These invariants should hold for any correct inference engine regardless
-    of what state it was restored to. Violations indicate that the engine
-    accepted corrupted state without detecting or correcting it.
+    After restoring a mutated snapshot and stepping the engine, we take a
+    fresh snapshot from the engine and check whether invariants hold on
+    that *post-step* state.  If they don't, the engine accepted and
+    propagated corrupted state without detecting or correcting it.
+
+    Checking the pre-step (mutated) snapshot would be tautological -- we
+    already know it's corrupted because we corrupted it.
 
     Invariants checked:
         - Block accounting: free + allocated == total
@@ -47,31 +51,36 @@ class InvariantOracle:
     check_speculative: bool = True
 
     def check(self, before: Snapshot, after: StepResult) -> Finding | None:
+        # Use the post-step snapshot when available; fall back to engine
+        # violations on the StepResult (e.g. when the step crashed).
+        post_step = after.snapshot_after
+
         violations: list[Violation] = []
 
-        if self.check_block_accounting:
-            violations.extend(self._check_blocks(before))
+        if post_step is not None:
+            if self.check_block_accounting:
+                violations.extend(self._check_blocks(post_step))
 
-        if self.check_prefix_integrity:
-            violations.extend(self._check_prefix(before))
+            if self.check_prefix_integrity:
+                violations.extend(self._check_prefix(post_step))
 
-        if self.check_ref_counts:
-            violations.extend(self._check_refs(before))
+            if self.check_ref_counts:
+                violations.extend(self._check_refs(post_step))
 
-        if self.check_scheduler_consistency:
-            violations.extend(self._check_scheduler(before))
+            if self.check_scheduler_consistency:
+                violations.extend(self._check_scheduler(post_step))
 
-        if self.check_duplicate_queue:
-            violations.extend(self._check_duplicate_queue(before))
+            if self.check_duplicate_queue:
+                violations.extend(self._check_duplicate_queue(post_step))
 
-        if self.check_status_queue:
-            violations.extend(self._check_status_queue(before))
+            if self.check_status_queue:
+                violations.extend(self._check_status_queue(post_step))
 
-        if self.check_block_table_sync:
-            violations.extend(self._check_block_table_sync(before))
+            if self.check_block_table_sync:
+                violations.extend(self._check_block_table_sync(post_step))
 
-        if self.check_speculative:
-            violations.extend(self._check_speculative(before))
+            if self.check_speculative:
+                violations.extend(self._check_speculative(post_step))
 
         violations.extend(after.violations)
 
