@@ -9,8 +9,8 @@ identified by Fracture's fuzzing campaigns.
 
 Root causes addressed:
     - W1 (INV-1, LEAK-1): Block set conservation violation
-    - W2 (INV-2, INV-3): Queue exclusivity and ref count integrity
-    - W3 (CRASH-1): Unchecked scheduler assertions
+    - W2 (INV-2): Ref count integrity
+    - W4 (CRASH-1): Unchecked scheduler assertions
 
 Usage::
 
