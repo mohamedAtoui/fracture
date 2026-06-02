@@ -61,26 +61,26 @@
 % --------------------------------------------------------------------------
 \begin{abstract}
 LLM inference engines such as vLLM and SGLang manage complex shared
-state---paged KV caches, prefix sharing, continuous batch schedulers, and
-block allocators---without runtime integrity validation. When this state
+state (paged KV caches, prefix sharing, continuous batch schedulers, and
+block allocators) without runtime integrity validation. When this state
 becomes corrupt, the engine silently serves wrong data, leaks GPU memory,
 or crashes, yet conventional API-level fuzzers cannot construct the deep
 internal configurations where these failures lurk.
 
 We present \textsc{Fracture}, a snapshot-based fuzzer that operates
 \emph{inside} the inference engine. Fracture captures internal state,
-applies targeted mutations modelling known bug classes, restores the
+applies targeted mutations modeling known bug classes, restores the
 mutated state, executes one scheduler step, and checks the engine's
 \emph{post-step} state for crashes, invariant violations, memory leaks,
-and accounting mismatch---eliminating tautological findings by design.
+and accounting mismatch, eliminating tautological findings by design.
 
 Applied to vLLM~v0.21.0 across \nummodels{} models and \numgpus{} GPU
 architectures (T4 through H200), Fracture discovered \numfindings{}
 findings comprising \numrootcauses{} distinct root causes in five
-categories. Eight of the nine root causes correspond to corruption patterns in 8 known
+categories. Eight of the nine root causes map to corruption patterns in known
 vLLM CVEs and bug reports (2025--2026), confirming that the states
 Fracture tests are externally reachable. We also propose a lightweight
-runtime integrity checker (\texttt{FastIntegrityChecker}) whose O(1)
+runtime integrity checker (\texttt{FastIntegrityChecker}) whose $O(1)$
 counter-based conservation checks add $<$0.1\% overhead and catch
 75\% of our findings, well within the budget for production deployment.
 \end{abstract}
@@ -98,8 +98,8 @@ schedulers with dynamic preemption, and multi-tier memory hierarchies spanning
 GPU HBM, CPU DRAM, and NVMe.
 
 These subsystems harbor subtle bugs. In multi-tenant deployments, a single
-corruption in the block table can cause \emph{cross-request KV cache leakage}
---- one user silently reads another user's cached context. A stale prefix cache
+corruption in the block table can cause \emph{cross-request KV cache leakage}:
+one user silently reads another user's cached context. A stale prefix cache
 entry can feed uninitialized GPU memory into the attention computation
 (vLLM~\#38715). A block-size mismatch in hybrid KV layouts can corrupt output
 from a simple ``Hello'' prompt (vLLM~\#41657). These bugs are difficult to
@@ -113,7 +113,7 @@ a fundamental \emph{reachability gap}: many critical internal states are
 unreachable from the API, or would require an intractable number of API calls
 to construct. For example, triggering an intra-step prefix cache race
 (vLLM~\#38715) requires two requests with a shared prefix to be scheduled in
-the same step with specific timing --- a state that is easy to construct
+the same step with specific timing, a state that is easy to construct
 internally but nearly impossible to reach reliably through the API.
 
 We present \textsc{Fracture}, a snapshot-based fuzzer that operates
@@ -180,7 +180,7 @@ share common prompt prefixes. vLLM uses a hash-based flat map
 (\texttt{BlockHashToBlockMap}) keyed by block content hashes, while SGLang
 uses a radix tree (\texttt{RadixCache}) with per-node token sequences. In
 both cases, a cache hit means the engine reads KV data from a block that was
-written by a \emph{different} request --- any corruption in the mapping or the
+written by a \emph{different} request; any corruption in the mapping or the
 block's data silently propagates to all consumers.
 
 \paragraph{Continuous Batch Scheduler.}
@@ -243,8 +243,8 @@ blocks~\cite{kvbitflip}; or
 pickle deserialization on the KV transfer channel~\cite{cve-2025-47277}).
 
 Fracture's internal-state mutations model the \emph{consequences} of
-these vectors---the resulting corrupt block tables, stale prefix entries,
-and inconsistent scheduler queues---rather than the specific trigger.
+these vectors (the resulting corrupt block tables, stale prefix entries,
+and inconsistent scheduler queues) rather than the specific trigger.
 This separation lets us test resilience to corruption patterns that share
 the same internal manifestation regardless of their external cause.
 
@@ -259,13 +259,13 @@ vLLM~v0.21.0 fails this goal for every corruption pattern we tested.
 GRIEF~\cite{grief} represents the state of the art in LLM serving system
 fuzzing. It generates sequences of API requests and checks for crashes,
 hangs, performance pathologies, and silent output corruption. While
-effective---GRIEF found 15 vulnerabilities including 2 CVEs---it faces
+effective (GRIEF found 15 vulnerabilities including 2~CVEs), it faces
 two fundamental limitations:
 
 \emph{Reachability gap.} Many internal states require specific sequences of
 events that are extremely unlikely to arise from random API call sequences.
 For example, the intra-step prefix cache race (vLLM~\#38715) requires two
-requests with a matching prefix to be scheduled in the same step---a state
+requests with a matching prefix to be scheduled in the same step, a state
 that is easy to construct internally but nearly impossible to reach from
 the API.
 
@@ -414,7 +414,7 @@ the free queue is drained and rebuilt, prefix cache entries are re-keyed
 as \texttt{BlockHashWithGroupId}, block ref counts are written directly,
 and scheduler queues are rebuilt from live \texttt{Request} objects.
 Critically, restore also writes \texttt{num\_computed\_tokens} and
-\texttt{num\_preemptions} back to live requests --- without this,
+\texttt{num\_preemptions} back to live requests; without this,
 scheduler mutations that corrupt accounting fields have no effect.
 
 \paragraph{Step.}
@@ -580,7 +580,7 @@ these are architectural issues in vLLM's core engine, not model-specific
 or hardware-specific bugs. The finding rate is remarkably uniform: each GPU
 tier produces 155--229 unique findings per 2{,}000 iterations, with the
 variation reflecting only the number of models tested per tier (3--4).
-CRASH-3 (\texttt{IndexError}) is the sole exception---it appears only on
+CRASH-3 (\texttt{IndexError}) is the sole exception: it appears only on
 T4 and L4 where smaller block pools produce shorter block tables,
 increasing the probability that a corrupted index falls out of bounds.
 
@@ -616,7 +616,7 @@ vectors, we mapped our findings to 8 known vLLM CVEs and bug reports from
 \begin{table}[t]
 \centering
 \caption{Mapping between Fracture mutators and known vLLM vulnerabilities.
-\checkmark indicates the mutator directly models the corruption pattern
+Each row shows the Fracture mutator that models the corruption pattern
 of the known bug.}
 \label{tab:mapping}
 \small
@@ -630,7 +630,7 @@ of the known bug.}
 \#42494 & BlockCorrupt, BlockSwap & Stale block-table tail entries \\
 \#39146 & BlockCorrupt (all) & Base scheduler block corruption \\
 \#37728 & StaleBlock, CompletionNoCleanup & Stale references after preempt \\
-CVE-2025-47277 & --- & Network-level (out of scope) \\
+CVE-2025-47277 & {--} & Network-level (out of scope) \\
 CVE-2026-7141 & StaleBlock, BlockCorrupt & Uninitialized KV block reads \\
 \bottomrule
 \end{tabular}
@@ -640,7 +640,7 @@ Six of the 8 known vulnerabilities produce corruption patterns that
 Fracture's mutators directly model. Additionally, preemption-triggered
 accounting drift (ACC-1, ACC-2) matches the state corruption observed in
 \#42289 (TOCTOU race). This demonstrates that our internal-state
-mutations are not hypothetical --- they correspond to real corruption
+mutations are not hypothetical; they correspond to real corruption
 patterns that occur in production from normal API request patterns,
 preemption events, prefix sharing, and speculative decoding configurations.
 
@@ -669,7 +669,7 @@ hardware faults can corrupt shared KV cache blocks in multi-tenant
 deployments, providing a physical attack vector for the exact block-table
 corruptions Fracture tests;
 and (3)~our post-step validation methodology ensures that every finding
-reflects genuine engine behavior---the engine accepted the corrupted
+reflects genuine engine behavior: the engine accepted the corrupted
 state and produced observable misbehavior.
 
 \paragraph{Defense-in-depth failures.}
@@ -678,8 +678,8 @@ through any \emph{known} external input reveal defense-in-depth failures.
 Systems with well-separated trust boundaries (operating systems, databases,
 network stacks) validate internal invariants at trust boundaries precisely
 because upstream bugs are inevitable. The absence of such validation in
-vLLM means a single upstream bug in \emph{any} component---block allocator,
-prefix cache, scheduler, CUDA kernel, or hardware---can cascade silently
+vLLM means a single upstream bug in \emph{any} component (block allocator,
+prefix cache, scheduler, CUDA kernel, or hardware) can cascade silently
 across user boundaries.
 
 \paragraph{Multi-tenant implications.}
@@ -764,7 +764,7 @@ performance pathologies, and silent output corruption. It found 15
 vulnerabilities (10 confirmed, 2 CVEs) in vLLM, SGLang, and TensorRT-LLM.
 Fracture is complementary: where GRIEF explores API-reachable states,
 Fracture tests internal configurations that lie beyond the API boundary.
-The two approaches could be composed---using GRIEF to reach interesting
+The two approaches could be composed, using GRIEF to reach interesting
 states and Fracture to fuzz deeper from those states.
 
 \paragraph{KV cache security.}
@@ -777,7 +777,7 @@ Pennas et al.~\cite{prefixwall} proposed PrefixWall to mitigate these
 side channels through selective prefix isolation.
 Yamamoto and Matsuura~\cite{kvbitflip} showed that GPU DRAM bit-flips
 can corrupt shared KV cache blocks via Rowhammer, causing cross-request
-data leakage---the same corruption pattern that Fracture's block-table
+data leakage, the same corruption pattern that Fracture's block-table
 mutators model.
 GeoCache~\cite{geocache} proposes isometric orthogonal transforms for
 provable KV cache isolation.
@@ -787,8 +787,8 @@ corruption, regardless of cause.
 
 \paragraph{Snapshot-based fuzzing.}
 Agamotto~\cite{agamotto} snapshots and restores OS kernel state to test
-deep execution paths efficiently. Fracture applies the same insight---that
-deep states are cheaper to construct than to reach---to the ``kernel'' of
+deep execution paths efficiently. Fracture applies the same insight (that
+deep states are cheaper to construct than to reach) to the ``kernel'' of
 LLM inference. Unlike Agamotto, Fracture operates at the application level
 and targets structural invariants rather than memory safety.
 
@@ -846,11 +846,6 @@ W.~Kwon, Z.~Li, S.~Zhuang, et al.
 L.~Zheng, L.~Yin, Z.~Xie, et al.
 \newblock SGLang: Efficient Execution of Structured Language Model Programs.
 \newblock \emph{arXiv:2312.07104}, 2023.
-
-\bibitem{flashinfer}
-Z.~Ye et al.
-\newblock FlashInfer: Efficient and Customizable Attention Engine for LLM Inference Serving.
-\newblock In \emph{MLSys} (Best Paper), 2025.
 
 \bibitem{agamotto}
 D.~Song, F.~Hetzelt, J.~Kim, B.~B.~Kang, J.-P.~Seifert, and M.~Franz.
