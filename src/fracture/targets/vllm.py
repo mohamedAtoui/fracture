@@ -157,10 +157,20 @@ class VLLMTarget(BaseTarget):
         # Inject canary requests that stay active in the scheduler.
         self._inject_canary_requests(state)
 
-        # Capture baseline scheduling decisions for divergence detection.
-        baseline_output: SchedulerOutput = state.scheduler.schedule()
-        self._baseline_scheduled_tokens = baseline_output.total_num_scheduled_tokens
-        self._baseline_scheduled_count = len(baseline_output.num_scheduled_tokens)
+        # Compute baseline scheduling expectations from canary state.
+        # Running canaries are fully prefilled (num_new_tokens == 0), so
+        # schedule() skips them.  Waiting canaries would be scheduled with
+        # their full prompt lengths.  We don't call schedule() here because
+        # it has side effects on scheduler state and can assert on the
+        # manually injected canary blocks.
+        self._baseline_scheduled_tokens = sum(
+            len(req.prompt_token_ids)
+            for req in self._canary_requests
+            if req.status == RequestStatus.WAITING
+        )
+        self._baseline_scheduled_count = sum(
+            1 for req in self._canary_requests if req.status == RequestStatus.WAITING
+        )
 
     def snapshot(self) -> Snapshot:
         state = self._ensure_engine()
