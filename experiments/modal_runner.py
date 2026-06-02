@@ -379,12 +379,21 @@ GPU_FUNCTIONS: dict[str, modal.Function] = {
 # ---------------------------------------------------------------------------
 
 
+# Priority order: collect biggest GPUs first (they take longest to load)
+_GPU_COLLECT_ORDER: list[str] = ["H200", "H100", "A100-80GB", "L40S", "A10G", "L4", "T4"]
+
+
 def _build_matrix() -> list[ExperimentConfig]:
-    """Build the experiment matrix from the GPU → model mapping."""
+    """Build the experiment matrix from the GPU → model mapping.
+
+    Orders experiments so the slowest GPU tiers come first, allowing
+    their results to be collected earlier.
+    """
     return [
         ExperimentConfig(model=model, gpu=gpu)
-        for gpu, models in GPU_MODEL_MATRIX.items()
-        for model in models
+        for gpu in _GPU_COLLECT_ORDER
+        if gpu in GPU_MODEL_MATRIX
+        for model in GPU_MODEL_MATRIX[gpu]
     ]
 
 
@@ -403,9 +412,9 @@ def main() -> None:
     # (single_use_containers=True prevents GPU memory leaking across runs)
     handles = [(config, GPU_FUNCTIONS[config.gpu].spawn(config)) for config in matrix]
 
-    # Collect typed results
+    # Collect typed results; write partial summary periodically for resilience
     results: list[ExperimentResult] = []
-    for config, handle in handles:
+    for i, (config, handle) in enumerate(handles):
         tag = f"[{config.gpu}] {config.model}"
         try:
             result: ExperimentResult = handle.get()
@@ -420,9 +429,18 @@ def main() -> None:
             print(f"  ERROR {tag}: {exc}")
             results.append(ExperimentResult(config=config, error=str(exc)))
 
+        # Write incremental summary every 5 experiments and on the last one
+        if (i + 1) % 5 == 0 or i + 1 == len(handles):
+            _write_summary(results)
+            print(f"  [{i + 1}/{len(handles)}] partial summary saved")
+
+    _print_summary(results)
+
+
+def _print_summary(results: list[ExperimentResult]) -> None:
+    """Print aggregated summary and upload results to the Modal volume."""
     _write_summary(results)
 
-    # Aggregate
     total = len(results)
     ok = sum(1 for r in results if not r.error)
     total_findings = sum(r.findings_count for r in results)
