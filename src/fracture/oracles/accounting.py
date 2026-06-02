@@ -39,6 +39,7 @@ class AccountingOracle:
         violations.extend(self._check_cached_tokens(post_step))
         violations.extend(self._check_position_ids(post_step))
         violations.extend(self._check_generated_len(post_step))
+        violations.extend(self._check_accounting_drift(before, post_step))
 
         if not violations:
             return None
@@ -123,6 +124,44 @@ class AccountingOracle:
                         invariant="non_negative_generated_len",
                         detail=(f"Request '{rid}' has negative generated_len={req.generated_len}"),
                         severity=Severity.HIGH,
+                    )
+                )
+        return violations
+
+    def _check_accounting_drift(self, clean: Snapshot, post_step: Snapshot) -> list[Violation]:
+        """Detect when corrupted accounting fields persist after a step.
+
+        Compares the clean (pre-mutation) snapshot against the post-step
+        snapshot.  If ``num_cached_tokens`` or ``num_preemptions`` changed
+        and the engine preserved the corruption, it indicates the engine
+        has no self-correction for accounting fields.
+        """
+        violations: list[Violation] = []
+        for rid in post_step.scheduler.running:
+            post_req = post_step.scheduler.requests.get(rid)
+            clean_req = clean.scheduler.requests.get(rid)
+            if post_req is None or clean_req is None:
+                continue
+            if post_req.num_cached_tokens != clean_req.num_cached_tokens:
+                violations.append(
+                    Violation(
+                        invariant="cached_tokens_drift",
+                        detail=(
+                            f"Request '{rid}' num_cached_tokens drifted from "
+                            f"{clean_req.num_cached_tokens} to {post_req.num_cached_tokens}"
+                        ),
+                        severity=Severity.HIGH,
+                    )
+                )
+            if post_req.num_preemptions != clean_req.num_preemptions:
+                violations.append(
+                    Violation(
+                        invariant="preemption_count_drift",
+                        detail=(
+                            f"Request '{rid}' num_preemptions drifted from "
+                            f"{clean_req.num_preemptions} to {post_req.num_preemptions}"
+                        ),
+                        severity=Severity.MEDIUM,
                     )
                 )
         return violations

@@ -85,3 +85,28 @@ class TestAccountingOracle:
         finding = oracle.check(snap, StepResult(snapshot_after=snap))
         assert finding is not None
         assert "negative" in finding.summary.lower()
+
+    def test_cached_tokens_drift(self) -> None:
+        oracle = AccountingOracle()
+        clean = _make_running_snapshot(num_cached_tokens=128, prompt_len=128)
+        post_step = _make_running_snapshot(num_cached_tokens=64, prompt_len=128)
+        finding = oracle.check(clean, StepResult(snapshot_after=post_step))
+        assert finding is not None
+        assert finding.kind == FindingKind.ACCOUNTING_MISMATCH
+        assert "drifted" in finding.summary.lower()
+
+    def test_preemption_count_drift(self) -> None:
+        oracle = AccountingOracle()
+        clean = _make_running_snapshot(num_cached_tokens=128, prompt_len=128)
+        post_step = _make_running_snapshot(num_cached_tokens=128, prompt_len=128)
+        post_step.scheduler.requests["r0"].num_preemptions = 5
+        finding = oracle.check(clean, StepResult(snapshot_after=post_step))
+        assert finding is not None
+        assert "preemption" in finding.summary.lower()
+
+    def test_no_drift_when_accounting_matches(self) -> None:
+        oracle = AccountingOracle()
+        clean = _make_running_snapshot(num_cached_tokens=128, prompt_len=128)
+        post_step = _make_running_snapshot(num_cached_tokens=128, prompt_len=128)
+        finding = oracle.check(clean, StepResult(snapshot_after=post_step))
+        assert finding is None
