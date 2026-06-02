@@ -94,6 +94,17 @@ class ExperimentResult:
 # ---------------------------------------------------------------------------
 
 
+def _persist_result(result: ExperimentResult) -> None:
+    """Write a single experiment result to the Modal volume from inside a container."""
+    import os
+
+    safe_model = result.config.model.replace("/", "_")
+    fname = f"result_{result.config.gpu}_{safe_model}.json"
+    path = os.path.join(VOLUME_MOUNT, fname)
+    with open(path, "w") as f:
+        json.dump(asdict(result), f, indent=2)
+
+
 def _run_experiment(config: ExperimentConfig) -> ExperimentResult:
     """Execute a single fuzzing campaign. Called inside a GPU container."""
     import fracture
@@ -221,7 +232,7 @@ def _run_experiment(config: ExperimentConfig) -> ExperimentResult:
             for f in findings
         ]
 
-        return ExperimentResult(
+        result = ExperimentResult(
             config=config,
             iterations=config.iterations,
             findings_count=len(findings),
@@ -240,11 +251,15 @@ def _run_experiment(config: ExperimentConfig) -> ExperimentResult:
     except Exception as exc:
         elapsed = time.monotonic() - start
         tb = traceback.format_exc()
-        return ExperimentResult(
+        result = ExperimentResult(
             config=config,
             elapsed_s=elapsed,
             error=f"{type(exc).__name__}: {exc}\n{tb}",
         )
+
+    # Persist result inside the container so it survives local client death
+    _persist_result(result)
+    return result
 
 
 # ---------------------------------------------------------------------------
