@@ -29,9 +29,13 @@ htmlcov/
 *.synctex.gz
 *.toc
 *.pdf
+!paper/main.pdf
 
 .fracture/
 *.json.bak
+
+# Allow experiment results
+!results/summary.json
 
 .DS_Store
 *.swp
