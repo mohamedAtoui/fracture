@@ -152,6 +152,7 @@ class ExperimentRunner:
             InvariantOracle,
             MemoryLeakOracle,
             OutputDivergenceOracle,
+            SchedulingDivergenceOracle,
         )
         from fracture.targets.target import WarmupConfig
         from fracture.targets.vllm import VLLMTarget
@@ -200,6 +201,7 @@ class ExperimentRunner:
             CrashOracle(),
             InvariantOracle(),
             OutputDivergenceOracle(),
+            SchedulingDivergenceOracle(),
             AccountingOracle(),
             MemoryLeakOracle(),
         ]

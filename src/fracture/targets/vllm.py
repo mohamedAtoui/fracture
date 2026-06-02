@@ -16,6 +16,7 @@ from vllm.v1.core.block_pool import BlockHashToBlockMap, BlockPool
 from vllm.v1.core.kv_cache_coordinator import KVCacheCoordinator
 from vllm.v1.core.kv_cache_manager import KVCacheManager
 from vllm.v1.core.kv_cache_utils import BlockHashWithGroupId, KVCacheBlock
+from vllm.v1.core.sched.output import SchedulerOutput
 from vllm.v1.core.sched.scheduler import Scheduler
 from vllm.v1.core.single_type_kv_cache_manager import SingleTypeKVCacheManager
 from vllm.v1.engine.core import EngineCore
@@ -93,6 +94,8 @@ class VLLMTarget(BaseTarget):
         self._max_model_len = max_model_len
         self._state: _EngineState | None = None
         self._baseline_output: list[list[int]] | None = None
+        self._baseline_scheduled_tokens: int = 0
+        self._baseline_scheduled_count: int = 0
         self._canary_requests: list[Request] = []
 
     def _ensure_engine(self) -> _EngineState:
@@ -154,6 +157,11 @@ class VLLMTarget(BaseTarget):
         # Inject canary requests that stay active in the scheduler.
         self._inject_canary_requests(state)
 
+        # Capture baseline scheduling decisions for divergence detection.
+        baseline_output: SchedulerOutput = state.scheduler.schedule()
+        self._baseline_scheduled_tokens = baseline_output.total_num_scheduled_tokens
+        self._baseline_scheduled_count = len(baseline_output.num_scheduled_tokens)
+
     def snapshot(self) -> Snapshot:
         state = self._ensure_engine()
 
@@ -174,6 +182,8 @@ class VLLMTarget(BaseTarget):
         engine_specific = self._snapshot_engine_specific()
         if self._baseline_output is not None:
             engine_specific["baseline_output"] = self._baseline_output
+        engine_specific["baseline_scheduled_tokens"] = self._baseline_scheduled_tokens
+        engine_specific["baseline_scheduled_count"] = self._baseline_scheduled_count
 
         return Snapshot(
             cache=cache,
@@ -196,16 +206,26 @@ class VLLMTarget(BaseTarget):
         potentially corrupted state.  This is fast (~1 ms) and cannot
         hang, unlike ``generate()`` which allocates new blocks and can
         block indefinitely on corrupted state.
+
+        Captures scheduling decisions (total tokens scheduled, request
+        count) in metadata for divergence detection by the
+        ``SchedulingDivergenceOracle``.
         """
         state = self._ensure_engine()
         try:
-            output = state.scheduler.schedule()
+            output: SchedulerOutput = state.scheduler.schedule()
         except Exception as exc:
             return StepResult(crashed=True, exception=exc)
 
         return StepResult(
             crashed=False,
-            metadata={"schedule_output": str(output)},
+            metadata={
+                "scheduled_tokens": output.total_num_scheduled_tokens,
+                "scheduled_count": len(output.num_scheduled_tokens),
+                "preempted_count": (
+                    len(output.preempted_req_ids) if output.preempted_req_ids is not None else 0
+                ),
+            },
         )
 
     def check_invariants(self) -> list[Violation]:
@@ -371,12 +391,18 @@ class VLLMTarget(BaseTarget):
             cache_map._cache[hash_key] = pool.blocks[block_id]
 
     def _restore_scheduler(self, scheduler: Scheduler, state: SchedulerState) -> None:
-        """Restore vLLM scheduler queues from snapshot state.
+        """Restore vLLM scheduler queues and accounting fields from snapshot.
 
         Rebuilds the waiting and running queues using Request objects
         already known to the engine (including canary requests injected
-        during warmup). Requests in the snapshot that don't exist in
-        the engine are skipped.
+        during warmup). Also restores accounting fields that
+        ``scheduler.schedule()`` reads: ``num_computed_tokens`` and
+        ``num_preemptions``.  Without this, scheduler mutators that
+        corrupt token counts have no effect because the mutations are
+        lost on restore.
+
+        Requests in the snapshot that don't exist in the engine are
+        skipped.
         """
         # Build lookup of live Request objects before clearing queues.
         # Include canary requests so scheduler mutations that reference
@@ -401,6 +427,16 @@ class VLLMTarget(BaseTarget):
             req = live_requests.get(rid)
             if req is not None:
                 scheduler.running.append(req)
+
+        # Restore accounting fields that schedule() reads directly.
+        # num_computed_tokens controls how many new tokens are scheduled;
+        # num_preemptions affects priority and preemption decisions.
+        for rid, req_state in state.requests.items():
+            live_req = live_requests.get(rid)
+            if live_req is None:
+                continue
+            live_req.num_computed_tokens = req_state.num_cached_tokens
+            live_req.num_preemptions = req_state.num_preemptions
 
     def _inject_canary_requests(self, state: _EngineState) -> None:
         """Inject synthetic in-flight requests into the scheduler.

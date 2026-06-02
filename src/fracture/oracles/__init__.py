@@ -17,6 +17,7 @@ from fracture.oracles.invariant import InvariantOracle
 from fracture.oracles.memory_leak import MemoryLeakOracle
 from fracture.oracles.oracle import CompositeOracle, Oracle
 from fracture.oracles.output import OutputDivergenceOracle
+from fracture.oracles.scheduling import SchedulingDivergenceOracle
 
 
 class OracleFactory:
@@ -34,6 +35,7 @@ class OracleFactory:
             CrashOracle(),
             InvariantOracle(),
             OutputDivergenceOracle(),
+            SchedulingDivergenceOracle(),
             AccountingOracle(),
             MemoryLeakOracle(),
         ]
@@ -48,4 +50,5 @@ __all__ = [
     "MemoryLeakOracle",
     "OracleFactory",
     "OutputDivergenceOracle",
+    "SchedulingDivergenceOracle",
 ]

@@ -19,7 +19,7 @@
 
 When integrating an engine, import and use its concrete types:
 
-- **vLLM:** `from vllm import LLM`, `from vllm.v1.core.sched.scheduler import Scheduler`, `from vllm.v1.core.kv_cache_manager import KVCacheManager`, `from vllm.v1.core.block_pool import BlockPool, BlockHashToBlockMap`, `from vllm.v1.core.kv_cache_utils import KVCacheBlock, BlockHashWithGroupId`, `from vllm.v1.core.kv_cache_coordinator import KVCacheCoordinator`, `from vllm.v1.core.single_type_kv_cache_manager import SingleTypeKVCacheManager`, `from vllm.v1.engine.core import EngineCore`, `from vllm.v1.engine.core_client import InprocClient`, `from vllm.v1.request import Request`
+- **vLLM:** `from vllm import LLM`, `from vllm.v1.core.sched.scheduler import Scheduler`, `from vllm.v1.core.sched.output import SchedulerOutput`, `from vllm.v1.core.kv_cache_manager import KVCacheManager`, `from vllm.v1.core.block_pool import BlockPool, BlockHashToBlockMap`, `from vllm.v1.core.kv_cache_utils import KVCacheBlock, BlockHashWithGroupId`, `from vllm.v1.core.kv_cache_coordinator import KVCacheCoordinator`, `from vllm.v1.core.single_type_kv_cache_manager import SingleTypeKVCacheManager`, `from vllm.v1.engine.core import EngineCore`, `from vllm.v1.engine.core_client import InprocClient`, `from vllm.v1.request import Request`
 - **SGLang:** `from sglang.srt.managers.scheduler import Scheduler`, `from sglang.srt.mem_cache.radix_cache import RadixCache`, `from sglang.srt.managers.schedule_batch import ScheduleBatch, Req`
 
 ## Rules
