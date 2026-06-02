@@ -429,10 +429,9 @@ def main() -> None:
             print(f"  ERROR {tag}: {exc}")
             results.append(ExperimentResult(config=config, error=str(exc)))
 
-        # Write incremental summary every 5 experiments and on the last one
-        if (i + 1) % 5 == 0 or i + 1 == len(handles):
-            _write_summary(results)
-            print(f"  [{i + 1}/{len(handles)}] partial summary saved")
+        # Write incremental summary after every experiment for resilience
+        _write_summary(results)
+        print(f"  [{i + 1}/{len(handles)}] summary saved")
 
     _print_summary(results)
 
