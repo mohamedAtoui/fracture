@@ -35,6 +35,7 @@ class CrashOracle:
             severity=Severity.CRITICAL,
             summary=summary,
             oracle_name=self.name,
+            signature=f"crash:{exc_type}",
             snapshot_before=before,
             step_result=after,
             mutation_details={"exception_type": exc_type, "exception_message": exc_msg},

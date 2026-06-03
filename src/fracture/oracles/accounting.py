@@ -10,6 +10,7 @@ from fracture.oracles.oracle import (
     Severity,
     StepResult,
     Violation,
+    signature_from_violations,
 )
 from fracture.snapshot import Snapshot
 
@@ -55,6 +56,7 @@ class AccountingOracle:
             severity=worst.severity,
             summary=summary,
             oracle_name=self.name,
+            signature=signature_from_violations(violations),
             snapshot_before=before,
             step_result=after,
             mutation_details={"violation_count": len(violations)},

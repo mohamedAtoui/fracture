@@ -35,7 +35,12 @@
 }
 
 % Concrete numbers from experiments
-\newcommand{\numfindings}{1{,}363}
+% \numinstances counts raw per-iteration findings (one per fuzz iteration that
+% tripped an oracle); \numdistinct is the number of distinct violation
+% signatures after deduplication; \numrootcauses is the manual clustering of
+% those signatures into architectural root causes. See experiments/recount_findings.py.
+\newcommand{\numinstances}{1{,}363}
+\newcommand{\numdistinct}{11}
 \newcommand{\numrootcauses}{9}
 \newcommand{\nummodels}{10}
 \newcommand{\numgpus}{7}
@@ -75,14 +80,15 @@ mutated state, executes one scheduler step, and checks the engine's
 and accounting mismatch, eliminating tautological findings by design.
 
 Applied to vLLM~v0.21.0 across \nummodels{} models and \numgpus{} GPU
-architectures (T4 through H200), Fracture discovered \numfindings{}
-findings comprising \numrootcauses{} distinct root causes in five
-categories. Eight of the nine root causes map to corruption patterns in known
+architectures (T4 through H200), Fracture discovered \numrootcauses{}
+distinct root causes in five categories, observed across \numinstances{}
+finding instances (one per fuzz iteration that tripped an oracle).
+Eight of the nine root causes map to corruption patterns in known
 vLLM CVEs and bug reports (2025--2026), confirming that the states
 Fracture tests are externally reachable. We also propose a lightweight
 runtime integrity checker (\texttt{FastIntegrityChecker}) whose $O(1)$
 counter-based conservation checks add $<$0.1\% overhead and catch
-75\% of our findings, well within the budget for production deployment.
+75\% of finding instances, well within the budget for production deployment.
 \end{abstract}
 
 % --------------------------------------------------------------------------
@@ -144,10 +150,10 @@ Our contributions are:
     (block table, lifecycle, prefix cache, scheduler, speculative, distributed)
     and \numoracles{} oracles (crash, invariant, memory leak, output
     divergence, accounting), plus a target adapter for SGLang.
-  \item Discovery of \numfindings{} findings (\numrootcauses{} distinct root
-    causes) across \nummodels{} models and \numgpus{} GPU architectures,
-    demonstrating that vLLM's KV cache manager, block allocator, and scheduler
-    lack runtime integrity validation.
+  \item Discovery of \numrootcauses{} distinct root causes (observed across
+    \numinstances{} finding instances) spanning \nummodels{} models and
+    \numgpus{} GPU architectures, demonstrating that vLLM's KV cache manager,
+    block allocator, and scheduler lack runtime integrity validation.
   \item Mapping of our findings to 8 known vLLM CVEs and bug reports
     (2025--2026), establishing that the corruption patterns Fracture tests
     have real external triggers in production.
@@ -381,10 +387,17 @@ method actually processes requests rather than returning an empty batch.
 
 \paragraph{Deduplication.}
 Findings are deduplicated by a composite key of
-\texttt{(FindingKind, mutator\_name, summary\_string)}. This ensures that
-the same root cause triggered by the same mutator is counted once, while
-the same root cause from different mutators is counted separately (since
-each represents a different attack path).
+\texttt{(FindingKind, mutator\_name, signature)}, where the \emph{signature}
+is the stable set of invariants (or, for crashes, the exception type) that
+fired, independent of the concrete block IDs, request IDs, and counts that
+appear in a finding's human-readable summary. Keying on a stable signature
+rather than the formatted summary is what makes the deduplication effective:
+without it, two trips of the same invariant on different blocks would be
+counted as separate findings. After deduplication the \numinstances{} raw
+finding instances collapse to \numdistinct{} distinct findings, which we
+further cluster into \numrootcauses{} architectural root causes; the collapse
+is reproducible from the released results via
+\texttt{experiments/recount\_findings.py}.
 
 % --------------------------------------------------------------------------
 \section{Implementation}
@@ -477,17 +490,27 @@ H200   & 141\,GB & Qwen3-14B, Qwen3-32B, Mistral-Small-24B \\
 \subsection{Bug Discovery}
 
 Across all \numexperiments{} experiments (all 27/27 succeeded), Fracture
-discovered \numfindings{} findings in 5 categories, comprising
-\numrootcauses{} distinct root causes. Table~\ref{tab:findings} summarizes
-the findings by category.
+recorded \numinstances{} finding instances in 5 categories. We count a
+\emph{finding instance} once per fuzz iteration that trips an oracle; because
+each instance embeds the specific blocks or requests involved, instance counts
+indicate how frequently a corruption class is reached, not how many distinct
+bugs exist. Deduplicating instances by their stable violation signature (the
+set of invariants that fired, independent of concrete IDs) yields
+\numdistinct{} distinct findings, which we cluster into \numrootcauses{}
+architectural root causes. The reduction from \numinstances{} to \numdistinct{}
+is reproducible from the released data via
+\texttt{experiments/recount\_findings.py}. Table~\ref{tab:findings} summarizes
+instances by category.
 
 \begin{table}[t]
 \centering
-\caption{Findings by category across \numexperiments{} experiments.}
+\caption{Finding instances by category across \numexperiments{} experiments.
+The Instances column counts per-iteration trips; Root Causes counts distinct
+architectural causes after deduplication.}
 \label{tab:findings}
 \begin{tabular}{@{}lrrr@{}}
 \toprule
-\textbf{Category} & \textbf{Count} & \textbf{\%} & \textbf{Root Causes} \\
+\textbf{Category} & \textbf{Instances} & \textbf{\%} & \textbf{Root Causes} \\
 \midrule
 \textsc{Invariant Violation} & 762 & 55.9 & 2 \\
 \textsc{Accounting Mismatch} & 255 & 18.7 & 2 \\
@@ -495,17 +518,17 @@ the findings by category.
 \textsc{Crash}               & 58  & 4.3  & 3 \\
 \textsc{Output Divergence}   & 50  & 3.7  & 1 \\
 \midrule
-\textbf{Total}               & \textbf{\numfindings{}} & \textbf{100} & \textbf{9} \\
+\textbf{Total}               & \textbf{\numinstances{}} & \textbf{100} & \textbf{9} \\
 \bottomrule
 \end{tabular}
 \end{table}
 
 \subsection{Root Cause Analysis}
 
-We clustered the \numfindings{} findings into \numrootcauses{} distinct root
-causes by analyzing violation patterns and stack traces
-(Table~\ref{tab:rootcauses}). The findings reveal four architectural
-weaknesses in vLLM:
+We clustered the \numinstances{} finding instances (\numdistinct{} distinct
+violation signatures) into \numrootcauses{} distinct root causes by analyzing
+violation patterns and stack traces (Table~\ref{tab:rootcauses}). The findings
+reveal four architectural weaknesses in vLLM:
 
 \paragraph{W1: No block set conservation invariant.}
 vLLM's \texttt{BlockPool} maintains \texttt{free\_block\_queue} and
@@ -541,12 +564,13 @@ pools).
 \centering
 \caption{The \numrootcauses{} distinct root causes discovered by
 Fracture, grouped by category. All reproduce across every model and GPU
-tier tested.}
+tier tested. \emph{Inst.} is the number of finding instances (per-iteration
+trips) attributed to each root cause.}
 \label{tab:rootcauses}
 \small
 \begin{tabular}{@{}llrp{3.2cm}@{}}
 \toprule
-\textbf{ID} & \textbf{Sev.} & \textbf{N} & \textbf{Description} \\
+\textbf{ID} & \textbf{Sev.} & \textbf{Inst.} & \textbf{Description} \\
 \midrule
 \multicolumn{4}{@{}l}{\emph{Crash (engine terminates)}} \\
 CRASH-1 & HIGH & 27 & \texttt{assert status==RUNNING} during preemption of non-running request \\
@@ -567,7 +591,7 @@ LEAK-1 & HIGH & 238 & Blocks vanish from free, allocated, and prefix pools \\
 \multicolumn{4}{@{}l}{\emph{Scheduling Divergence (service disruption)}} \\
 DIV-1 & CRIT & 50 & All requests silently dropped; 0 tokens scheduled \\
 \midrule
-& & \textbf{\numfindings{}} & \\
+& & \textbf{\numinstances{}} & \\
 \bottomrule
 \end{tabular}
 \end{table}
@@ -586,7 +610,8 @@ increasing the probability that a corrupted index falls out of bounds.
 
 \begin{table}[t]
 \centering
-\caption{Finding distribution across GPU tiers. All \numrootcauses{}
+\caption{Finding-instance distribution across GPU tiers (counts are
+per-iteration trips, not distinct findings). All \numrootcauses{}
 root causes reproduce on every tier except CRASH-3 (T4/L4 only).}
 \label{tab:distribution}
 \small
@@ -602,7 +627,7 @@ A100 (80\,GB)  & 187 &  9 & 107 & 30 &  7 & 34 \\
 H100 (80\,GB)  & 197 &  9 & 111 & 33 &  7 & 37 \\
 H200 (141\,GB) & 155 &  6 &  87 & 27 &  6 & 29 \\
 \midrule
-\textbf{Total} & \textbf{\numfindings{}} & \textbf{58} & \textbf{762} & \textbf{238} & \textbf{50} & \textbf{255} \\
+\textbf{Total} & \textbf{\numinstances{}} & \textbf{58} & \textbf{762} & \textbf{238} & \textbf{50} & \textbf{255} \\
 \bottomrule
 \end{tabular}
 \end{table}
@@ -701,10 +726,11 @@ after each scheduler step, catching INV-1 and LEAK-1 with $O(1)$ overhead
 (2)~ref count non-negativity checks catching INV-2; and
 (3)~queue exclusivity assertions (each request in at most one queue)
 before scheduling, catching CRASH-1.
-Together, these three checks catch 75\% of all findings (1{,}027/1{,}363).
-The remaining 25\% comprise accounting drift (ACC-1, ACC-2), output divergence
-(DIV-1), and assertion crashes (CRASH-2, CRASH-3), which require deeper
-semantic validation.
+Together, these three checks catch 75\% of finding instances
+(1{,}027/\numinstances{}), and the corresponding root causes INV-1, INV-2,
+LEAK-1, and CRASH-1. The remaining instances comprise accounting drift
+(ACC-1, ACC-2), output divergence (DIV-1), and assertion crashes (CRASH-2,
+CRASH-3), which require deeper semantic validation.
 
 We benchmarked a prototype (\texttt{FastIntegrityChecker})
 using counter-based conservation and set-intersection queue checks.
@@ -812,12 +838,12 @@ states that are deep in the execution history.
 We presented Fracture, a snapshot-based fuzzer for LLM inference engines
 that discovers bugs by directly mutating internal state and checking
 post-step engine behavior. Applied to vLLM~v0.21.0 across \nummodels{}
-models and \numgpus{} GPU architectures, Fracture found \numfindings{}
-findings comprising \numrootcauses{} distinct root causes in five
+models and \numgpus{} GPU architectures, Fracture found \numrootcauses{}
+distinct root causes (across \numinstances{} finding instances) in five
 categories, revealing that vLLM's KV cache manager, block allocator, and
 scheduler lack runtime integrity validation. Eight of the nine root causes
 correspond to patterns in 8 known CVEs and bug reports, and our proposed
-\texttt{FastIntegrityChecker} would catch 75\% of findings with
+\texttt{FastIntegrityChecker} would catch 75\% of finding instances with
 $<$0.1\% overhead.
 
 Fracture demonstrates that internal-state fuzzing is a powerful

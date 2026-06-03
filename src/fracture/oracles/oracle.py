@@ -60,6 +60,18 @@ class StepResult:
         return len(self.violations) > 0
 
 
+def signature_from_violations(violations: list[Violation]) -> str:
+    """Build a stable dedup signature from a set of violations.
+
+    Uses each violation's stable ``invariant`` name (e.g.
+    ``"no_free_allocated_overlap"``) and never the variable ``detail``
+    string, which embeds instance-specific block IDs, request IDs, and
+    counts.  Two findings that trip the same set of invariants with
+    different concrete values therefore share a signature and deduplicate.
+    """
+    return ",".join(sorted({v.invariant for v in violations}))
+
+
 @dataclass(frozen=True)
 class FindingId:
     """Unique identifier for a fuzzing finding.
@@ -76,8 +88,17 @@ class FindingId:
 
     @staticmethod
     def deduplicate_key(finding: Finding) -> str:
-        """Build a key for deduplicating findings by kind + mutator + summary."""
-        return f"{finding.kind.name}:{finding.mutator_name}:{finding.summary}"
+        """Build a key for deduplicating findings by kind + mutator + signature.
+
+        Keys on the finding's stable ``signature`` (the set of invariants /
+        violation categories that fired) rather than the human-readable
+        ``summary``, which embeds variable block IDs, request IDs, and counts
+        and so never collides.  Falls back to ``summary`` only when an oracle
+        did not set a signature, preserving the previous behaviour for any
+        un-migrated oracle.
+        """
+        sig = finding.signature or finding.summary
+        return f"{finding.kind.name}:{finding.mutator_name}:{sig}"
 
 
 @dataclass
@@ -92,6 +113,7 @@ class Finding:
     summary: str
     oracle_name: str
     mutator_name: str = ""
+    signature: str = ""
     id: str = ""
     snapshot_before: Snapshot | None = None
     step_result: StepResult | None = None

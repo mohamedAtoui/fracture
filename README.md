@@ -16,6 +16,16 @@ LLM inference engines like [vLLM](https://github.com/vllm-project/vllm) and [SGL
 
 These bugs are hard to find because they emerge from specific internal state configurations that are difficult to reach through normal request traffic. Fracture makes them easy to find.
 
+## Results
+
+Applied to vLLM v0.21.0 across 10 models and 7 GPU architectures (T4 through H200), Fracture surfaced **9 distinct root causes** in five categories (crashes, invariant violations, accounting drift, memory leaks, and scheduling divergence).
+
+Those root causes were observed across **1,363 finding instances** — one per fuzz iteration that tripped an oracle. Instance counts measure how *often* a corruption class is reached, not how many distinct bugs exist; deduplicating instances by their stable violation signature collapses the 1,363 to 11 distinct findings (9 root causes). You can reproduce that breakdown from the released data with:
+
+```bash
+python experiments/recount_findings.py results/summary.json
+```
+
 ## Quickstart
 
 ```python

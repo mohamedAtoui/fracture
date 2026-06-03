@@ -44,6 +44,9 @@ class SchedulingDivergenceOracle:
             return None
 
         divergences: list[str] = []
+        # Stable category tags, decoupled from the variable counts in the
+        # human-readable summary, so findings deduplicate by divergence kind.
+        tags: list[str] = []
 
         # Detect significant token drop (corruption caused fewer tokens to be scheduled)
         if baseline_tokens > 0:
@@ -53,20 +56,24 @@ class SchedulingDivergenceOracle:
                     f"scheduled tokens dropped from {baseline_tokens} to "
                     f"{actual_tokens} ({ratio:.0%} of baseline)"
                 )
+                tags.append("token_drop")
 
         # Detect request count changes (requests dropped or duplicated)
         if actual_count < baseline_count:
             divergences.append(
                 f"scheduled request count dropped from {baseline_count} to {actual_count}"
             )
+            tags.append("count_drop")
         elif actual_count > baseline_count:
             divergences.append(
                 f"scheduled request count grew from {baseline_count} to {actual_count}"
             )
+            tags.append("count_grow")
 
         # Detect unexpected preemptions caused by corruption
         if isinstance(preempted, int) and preempted > 0:
             divergences.append(f"{preempted} request(s) preempted due to corrupted state")
+            tags.append("preempt")
 
         if not divergences:
             return None
@@ -79,6 +86,7 @@ class SchedulingDivergenceOracle:
             severity=severity,
             summary=summary,
             oracle_name=self.name,
+            signature=",".join(sorted(tags)),
             snapshot_before=before,
             step_result=after,
             mutation_details={

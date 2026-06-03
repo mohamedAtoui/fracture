@@ -56,6 +56,7 @@ class OutputDivergenceOracle:
             severity=Severity.HIGH,
             summary=summary,
             oracle_name=self.name,
+            signature="output_divergence",
             snapshot_before=before,
             step_result=after,
             mutation_details={

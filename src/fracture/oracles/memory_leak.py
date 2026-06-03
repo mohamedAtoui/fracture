@@ -66,6 +66,7 @@ class MemoryLeakOracle:
             severity=violations[0].severity,
             summary=violations[0].detail,
             oracle_name=self.name,
+            signature=violations[0].invariant,
             snapshot_before=before,
             step_result=after,
             mutation_details={"leaked_count": len(leaked)},
