@@ -1,126 +1,77 @@
 # Fracture
 
-**Internal state snapshot fuzzing for LLM inference engines.**
+Internal-state fuzzing for LLM inference engines. Fracture snapshots cache and
+scheduler metadata, injects mutations, steps an engine, and checks invariants,
+crashes, accounting, and output divergence.
 
-Fracture finds deep bugs in LLM serving systems by snapshotting their internal state, mutating it, and checking what breaks. Unlike API-level fuzzers that send requests from the outside, Fracture operates *inside* the engine — directly manipulating KV cache block tables, prefix cache hash maps, scheduler queues, and memory allocators to reach states that would take millions of API calls to hit naturally.
+## Status
 
-## Why Fracture?
+The engine-independent core has CPU tests. vLLM and SGLang adapters are
+experimental and depend on private engine APIs. The historical campaign summary
+contains oracle observations, **not confirmed vulnerabilities**: it lacks engine
+revision and replay snapshots. No API-reachable engine defect is established by
+that summary. See [evidence and compatibility](docs/evidence.md).
 
-LLM inference engines like [vLLM](https://github.com/vllm-project/vllm) and [SGLang](https://github.com/sgl-project/sglang) are complex stateful systems. They manage paged KV caches, prefix sharing trees, dynamic batching, and request lifecycle state machines — all under concurrent pressure. Real bugs in these systems include:
+A mutation can create a state normal requests never reach. Findings now carry
+an explicit reachability label; the default is `arbitrary_internal_state`.
+A violation after such a mutation is a robustness observation until reproduced
+through a supported engine/request path.
 
-- **KV cache corruption** from stale prefix reuse across scheduler steps ([vLLM #38715](https://github.com/vllm-project/vllm/pull/38715))
-- **Block table aliasing** when cache groups with different layouts share raw tensors ([vLLM #41657](https://github.com/vllm-project/vllm/pull/41657))
-- **TOCTOU races** where cache hits are evicted between scheduler phases ([vLLM #42289](https://github.com/vllm-project/vllm/pull/42289))
-- **Radix cache boundary bugs** producing nondeterministic output ([SGLang #22819](https://github.com/sgl-project/sglang/issues/22819))
-- **Empty batch crashes** from KV-pool retraction creating zero-length CUDA kernel launches ([SGLang #24252](https://github.com/sgl-project/sglang/issues/24252))
+## Quick start — CPU only
 
-These bugs are hard to find because they emerge from specific internal state configurations that are difficult to reach through normal request traffic. Fracture makes them easy to find.
-
-## Quickstart
-
-```python
-import fracture
-from fracture.targets.vllm import VLLMTarget
-
-# One line — good defaults, finds bugs immediately
-campaign = fracture.Campaign(target=VLLMTarget(model="Qwen/Qwen2.5-0.5B-Instruct"))
-findings = campaign.run()
-```
-
-Need more control? Compose mutators and oracles:
-
-```python
-from fracture.mutators import BlockSwapMutator, PrefixCorruptMutator, ComposeMutator
-from fracture.oracles import CrashOracle, InvariantOracle
-
-target = VLLMTarget(model="Qwen/Qwen2.5-0.5B-Instruct")
-
-campaign = fracture.Campaign(
-    target=target,
-    mutator=ComposeMutator([
-        BlockSwapMutator(),
-        PrefixCorruptMutator(corruption_rate=0.1),
-    ]),
-    oracles=[
-        CrashOracle(),
-        InvariantOracle(),
-    ],
-    iterations=1000,
-)
-findings = campaign.run()
-
-for finding in findings:
-    print(finding)
-```
-
-Want to write your own mutator? Implement the protocol:
-
-```python
-from fracture.mutators.mutator import Mutator
-from fracture.snapshot import Snapshot
-
-class MyMutator:
-    name = "my_custom_mutator"
-
-    def mutate(self, snapshot: Snapshot, rng: Random) -> Snapshot:
-        # Your mutation logic here
-        ...
-```
-
-## Installation
+Python 3.11+ and [uv](https://docs.astral.sh/uv/) are required.
 
 ```bash
-pip install fracture
-
-# With engine-specific support
-pip install fracture[vllm]
-pip install fracture[sglang]
+git clone https://github.com/mohamedAtoui/fracture.git
+cd fracture
+uv sync --locked --group dev
+uv run pytest
+uv run python examples/replay_invariant.py
 ```
 
-## Architecture
+The example starts from a valid two-block snapshot, injects a free/allocated
+overlap, and verifies the oracle catches it. It is a synthetic demonstration,
+not a vLLM or SGLang finding.
 
-Fracture is engine-agnostic by design. The core library defines three protocols:
+## Engine adapters
 
-| Protocol | Purpose | Contract |
-|---|---|---|
-| **Target** | Talk to an inference engine | `snapshot()`, `restore()`, `step()`, `check_invariants()` |
-| **Mutator** | Perturb a snapshot | `mutate(snapshot, rng) -> Snapshot` |
-| **Oracle** | Detect bugs | `check(before, after) -> Finding \| None` |
+For a separate Linux/CUDA environment:
 
-All engine-specific logic lives in **target adapters**. Adding support for a new engine means writing one module that implements the `Target` protocol. All existing mutators, oracles, and the fuzzing loop work immediately.
-
-```
-fracture/
-  core (engine-agnostic)     targets (engine-specific)
-  ├── types.py               ├── vllm.py
-  ├── interfaces.py          ├── sglang.py (future)
-  ├── loop.py                ├── flashinfer.py (future)
-  ├── mutators/              └── your_engine.py
-  └── oracles/
+```bash
+uv sync --locked --extra vllm
+uv run python examples/vllm_campaign.py
 ```
 
-## How It Differs from GRIEF
+This installs the repository's pinned vLLM dependency. It has not been verified
+as a working engine campaign in the CPU test environment. Model downloads and
+GPU resources are required. Do not install a similarly named PyPI project as a
+substitute for this source checkout.
 
-[GRIEF](https://arxiv.org/abs/2605.11202) is an API-level greybox fuzzer — it sends request traces to a live server and observes external behavior. Fracture operates at a different layer:
+## Extend it
 
-| | GRIEF | Fracture |
-|---|---|---|
-| **Approach** | External API request traces | Internal state snapshot + mutation |
-| **State access** | Observes latency, outputs, KV events | Directly reads/writes block tables, scheduler queues, prefix caches |
-| **Reachability** | Limited to states reachable via API | Can construct arbitrary internal states |
-| **Reproduction** | Replay timed request traces | Restore exact snapshot + deterministic step |
-| **Speed** | Requires live server per iteration | Snapshot/restore without full server restart |
+| Component | Contract |
+|---|---|
+| Target | Snapshot, restore, step, and engine invariants |
+| Mutator | `mutate(snapshot, rng) -> Snapshot` |
+| Oracle | `check(before, step_result) -> Finding | None` |
 
-The approaches are complementary — GRIEF finds bugs from realistic workload patterns, Fracture finds bugs from deep internal state exploration.
+All engine-independent state lives in `src/fracture/snapshot.py`.
+Mutators, oracles, and adapters own their implementations and types.
+[Design notes](docs/design.md) explain the architecture.
 
-## References
+## Layout
 
-- [GRIEF: Continuous Discovery of Vulnerabilities in LLM Serving Systems with Fuzzing](https://arxiv.org/abs/2605.11202) (arXiv 2026)
-- [Moneta: NDSS 2025](https://www.ndss-symposium.org/ndss-paper/moneta/) — GPU driver fuzzing
-- [KRR: OSDI 2025](https://www.usenix.org/conference/osdi25) — Kernel record/replay
-- [FlashInfer: MLSys 2025 Best Paper](https://arxiv.org/abs/2501.01005) — Attention kernel library
-- [vLLM Architecture](https://vllm.ai/blog/2025-09-05-anatomy-of-vllm) — Inside vLLM blog post
+- `src/fracture/` — core loop, snapshots, mutators, oracles, and adapters.
+- `examples/` — CPU replay and an explicit engine campaign.
+- `tests/` — synthetic unit and integration tests.
+- `experiments/` — optional cloud campaign runner.
+- `results/` — historical observations; see the evidence caveats.
 
-## License
+## Reporting a finding
 
-Apache-2.0
+Retain exact engine/model/source revisions, hardware and dependency versions,
+initial and mutated snapshots, mutation/seed, workload, post-step observation,
+and replay command. Establish reachability separately. The
+[report template](docs/finding-template.md) lists the required evidence.
+
+Apache-2.0. This fork retains upstream authorship and license notices.
