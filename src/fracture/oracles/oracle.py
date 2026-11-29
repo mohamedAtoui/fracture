@@ -10,7 +10,7 @@ from __future__ import annotations
 import json
 import uuid
 from dataclasses import dataclass, field
-from enum import Enum, auto
+from enum import Enum, StrEnum, auto
 from pathlib import Path
 from typing import Protocol, runtime_checkable
 
@@ -80,11 +80,20 @@ class FindingId:
         return f"{finding.kind.name}:{finding.mutator_name}:{finding.summary}"
 
 
+class Reachability(StrEnum):
+    """Evidence for reaching a finding through public engine operations."""
+
+    ARBITRARY_STATE = "arbitrary_internal_state"
+    API_REPRODUCED = "api_reproduced"
+    UNKNOWN = "unknown"
+
+
 @dataclass
 class Finding:
-    """A confirmed bug finding from a fuzzing campaign.
+    """An oracle observation, requiring engine validation and reachability triage.
 
-    Contains everything needed to understand, reproduce, and report the bug.
+    Summary files alone are not replay bundles. Retain engine revision, initial
+    and mutated snapshots, request history, and a replay command separately.
     """
 
     kind: FindingKind
@@ -97,6 +106,7 @@ class Finding:
     step_result: StepResult | None = None
     mutation_details: Metadata = field(default_factory=dict)
     timestamp: float = field(default_factory=__import__("time").time)
+    reachability: Reachability = Reachability.ARBITRARY_STATE
 
     def __str__(self) -> str:
         severity_str = self.severity.name
@@ -107,6 +117,7 @@ class Finding:
             "",
             f"  Mutator: {self.mutator_name}",
             f"  Oracle:  {self.oracle_name}",
+            f"  Reachability: {self.reachability.value}",
         ]
         if self.mutation_details:
             details = ", ".join(f"{k}={v}" for k, v in self.mutation_details.items())
@@ -127,6 +138,7 @@ class Finding:
             "oracle_name": self.oracle_name,
             "mutation_details": self.mutation_details,
             "timestamp": self.timestamp,
+            "reachability": self.reachability.value,
         }
         path.write_text(json.dumps(data, indent=2))
         return path
